@@ -78,8 +78,7 @@ local mpReqGaveUp = false
 local spFallbackActive = false
 local spLastLen = nil
 local spLastHash = nil
-local spOversizeReported = false  -- C3：SP 超大檔 log-once 旗標
-local spMissingRegenFailReported = false  -- SP 執行期檔案消失時空範本重生「失敗」的 log-once 旗標
+local spLastReadError = nil
 local spPollIntervalSeconds = 60
 local spLastPollMs = 0
 
@@ -257,40 +256,20 @@ end
 --   （LuaManager.java 全文查無 setExposed(SinglePlayerServer)）。故 SP 下
 --   sendClientCommand(requestZones/reloadZones) 送得出去，但伺服器端 sendServerCommand
 --   廣播永遠到不了 Lua——OnServerCommand 在 SP 不會為此觸發，只能本地讀檔。
--- 讀檔（1MB 早退、三態）＝shared readFileCapped、hash＝shared djb2、輪詢間隔＝shared
--- getPollInterval——與 server 檔 pollNow 共用同一份實作（getFileReader 出處
--- LuaManager.java:5919-5950（無副檔名白名單），root＝Zomboid/Lua/，兩端同一路徑
--- ＝MinidoracatZonesShared.zonesPath()）。
+-- 讀檔、大小上限與缺檔重生和伺服器共用 shared.readZonesForPoll；不可讀時保留快取。
 --------------------------------------------------------------------------------
 
 -- force=true（/reloadzones 本地觸發）無視 hash 強制重讀。讀到即直接原子替換
 -- serverZones＋標髒——重用既有 merged 快取重建路徑（時點 a，同 handleZoneData 集滿套用）。
 -- 回傳 {ok, count, errors} 供 spReloadNow 接給既有 handleReloadResult 顯示路徑。
 local function spPollNow(force)
-    -- 三態：string＝內容；nil＝不存在（合法空集）；false＝超過 1MB（放棄本輪）
-    local raw = MinidoracatZonesShared.readFileCapped(MinidoracatZonesShared.zonesPath())
+    local raw, reason = MinidoracatZonesShared.readZonesForPoll()
     if raw == false then
-        -- C3：log-once，避免每輪重複刷 console（檔案修好後讀檔回非 false 才復位旗標）
-        if not spOversizeReported then
-            log("zones.json exceeds " .. MinidoracatZonesShared.LIMITS.maxFileBytes
-                .. " bytes limit (SP fallback), load aborted (same state not logged again)")
-            spOversizeReported = true
-        end
-        return { ok = false, count = #serverZones, errors = { "zones.json exceeds size limit" } }
+        if reason ~= spLastReadError then log("zones.json " .. reason .. ", keeping previous cache (SP)") end
+        spLastReadError = reason
+        return { ok = false, count = #serverZones, errors = { "zones.json " .. reason } }
     end
-    spOversizeReported = false
-    if raw == nil then
-        -- SP 執行期檔案消失：重生「空範本」（區域清空但檔案隨時存在，保留「刪檔＝清空」語意）。
-        -- 每輪只嘗試一次；成功記一條、失敗 log-once（不重試刷屏）。
-        if MinidoracatZonesShared.ensureZonesTemplateEmpty() then
-            spMissingRegenFailReported = false
-            log("zones.json missing at runtime (SP fallback), regenerated empty template (zones cleared)")
-        elseif not spMissingRegenFailReported then
-            spMissingRegenFailReported = true
-            log("zones.json missing and empty-template regen failed (SP fallback; getFileWriter unavailable?), continuing with empty set")
-        end
-        raw = ""
-    end
+    spLastReadError = nil
 
     local newLen = #raw
     if not force then
@@ -540,8 +519,7 @@ Events.OnGameStart.Add(function()
     mpReqGaveUp = false
     spLastLen = nil
     spLastHash = nil
-    spOversizeReported = false
-    spMissingRegenFailReported = false
+    spLastReadError = nil
 
     -- 真 SP 判定（US-006 定案）：not isClient() and not isServer()。MP 分支行為完全不變。
     spFallbackActive = not isClient() and not isServer()
@@ -550,6 +528,7 @@ Events.OnGameStart.Add(function()
         -- SP：requestZones 送出後沒有 Lua 可及的回程（見 spPollNow 區塊證據），
         -- 改為本地首次讀取＋掛本地輪詢節奏。
         spPollIntervalSeconds = MinidoracatZonesShared.getPollInterval()
+        log(MinidoracatZonesShared.storageNotice())
         spLastPollMs = getTimestampMs()
         -- 0.2.0→0.3.0 一次性 legacy 遷移的可見性 log（遷移本體在 ensureZonesTemplate 內
         -- 也會跑，session 快取使真實 IO 只執行一次；與 server 端 log 對稱）
@@ -557,14 +536,14 @@ Events.OnGameStart.Add(function()
         if okMig and mig == "migrated" then
             log("legacy zones.txt migrated to zones.json (one-time; 42.20.1 re-allowed the .json extension)")
         elseif okMig and mig == false then
-            log("legacy zones.txt migration FAILED (oversize/IO/verify), will retry next launch")
+            log("legacy zones.txt migration FAILED; check both storage locations, file contents and permissions before restarting")
         elseif not okMig then
             log("legacy migration raised: " .. tostring(mig))
         end
         -- 首次進世界：zones.json 不存在時寫一份含四個示範區域的範本（見 shared ensureZonesTemplate）
         -- ——SP 進世界就看得到／照著改；失敗僅 log 一條照常讀現況。MP client 絕不呼叫（伺服器權威）。
         if not MinidoracatZonesShared.ensureZonesTemplate() then
-            log("zones.json template creation failed (getFileWriter unavailable?), reading current state as-is")
+            log("zones.json template not created; check storage locations, migration and permissions; reading current state as-is")
         end
         spPollNow(true)
         log("SP fallback active, local poll interval " .. spPollIntervalSeconds .. "s")

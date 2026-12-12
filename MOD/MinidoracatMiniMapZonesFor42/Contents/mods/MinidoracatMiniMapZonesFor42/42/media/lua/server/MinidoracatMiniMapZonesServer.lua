@@ -1,6 +1,6 @@
 -- MinidoracatMiniMapZonesServer.lua — 伺服器權威資料層（讀 zones.json → 驗證 → 分包廣播）
 --
--- 職責：讀 Zomboid/Lua/MinidoracatMiniMapZones/zones.json（內容為 JSON 格式；外部程式
+-- 職責：讀本包的 MinidoracatMiniMapZones/zones.json（內容為 JSON 格式；外部程式
 -- 可寫＝信任邊界。0.2.0 legacy zones.txt 由 shared migrateLegacyZones 一次性遷移，
 -- 檔名契約與白名單沿革見 shared 檔頭）、逐輪輪詢偵測變化、驗證後快取、對客戶端全量
 -- 分包廣播；admin `/reloadzones` 強制重讀。
@@ -10,14 +10,7 @@
 -- 處理（US-006 定案），本檔在 SP 完全 dormant——輪詢與 OnClientCommand 皆 isServer() 閘。
 --
 -- 引擎 API 出處（AGENTS.md 鐵則：禁憑記憶寫 PZ API；行號為 42.20 反編譯）：
---   getFileReader(filename, createIfNull) → LuaManager.java:5919-5950
---     · **無副檔名白名單**（白名單只加在 getFileWriter）——legacy zones.txt
---       仍可讀，一次性遷移路徑因此成立
---     · root = getLuaCacheDir()（Zomboid/Lua/）；filename 內 `/` 與 `\` 皆被 normalize 成
---       File.separator——所以 separator 其實引擎會統一，但仍照 AGENTS.md 鐵則
---       用 getFileSeparator() 組路徑
---     · createIfNull=false 且檔不存在 → 回 null＝合法空區域集，非錯誤；UTF-8 讀取
---   reader:readLine() 迴圈＋reader:close() → ISUIEmoteConfig.lua:121-136
+--   讀寫位置與三態判定由 shared 管理（42.22.2 Lua 根／42.23 本 MOD 獨立根）。
 --   getFileSeparator() → WorkshopSubmitScreen.lua:41、LoadGameScreen.lua:338
 --   isServer() → server/Farming/SPlantGlobalObject.lua:51、server/XpSystem/XpUpdate.lua:168
 --   sendServerCommand(module,cmd,args) 廣播版 → server/BuildingObjects/ISEmptyGraves.lua:47
@@ -51,8 +44,7 @@ local packedCache = nil
 -- 變化偵測：先比長度、長度同才算 djb2（省掉未變檔的 hash 成本）
 local lastLen = nil
 local lastHash = nil
-local oversizeReported = false     -- C3：超大檔 log-once 旗標（避免每輪重 log）
-local missingRegenFailReported = false  -- 執行期檔案消失時空範本重生「失敗」的 log-once 旗標
+local lastReadError = nil
 local translatorResyncFailReported = false  -- Task 3：語系重同步失敗的 log-once 旗標
 
 -- 送包佇列（OnTick 消化）；每項 { target = player|nil(廣播), args = {...} }
@@ -161,32 +153,13 @@ end
 -- 讀檔 → 變化偵測 → decode → validate → 更新快取 → 廣播。
 -- force=true（admin /reloadzones）無視 hash 強制重讀。回 { ok, count, errors }。
 local function pollNow(force)
-    -- 讀 zones.json（shared readFileCapped，單一 size-gate 實作）。三態：
-    -- string＝內容（可能 ""）；nil＝檔不存在（合法空集）；false＝超過 1MB（放棄本輪）
-    local raw = MinidoracatZonesShared.readFileCapped(MinidoracatZonesShared.zonesPath())
+    local raw, reason = MinidoracatZonesShared.readZonesForPoll()
     if raw == false then
-        -- 超大檔：放棄本輪、不動快取/hash（外部修檔後長度變→下輪自然重試）。
-        -- C3：log-once，避免每輪重複刷 console（檔案修好後讀檔回非 false 才復位旗標）
-        if not oversizeReported then
-            log("zones.json exceeds " .. MinidoracatZonesShared.LIMITS.maxFileBytes
-                .. " bytes limit, load aborted (same state not logged again)")
-            oversizeReported = true
-        end
-        return { ok = false, count = zoneCacheCount, errors = { "zones.json exceeds size limit" } }
+        if reason ~= lastReadError then log("zones.json " .. reason .. ", keeping previous cache") end
+        lastReadError = reason
+        return { ok = false, count = zoneCacheCount, errors = { "zones.json " .. reason } }
     end
-    oversizeReported = false
-    if raw == nil then
-        -- 執行期檔案消失：重生「空範本」（區域清空但檔案隨時存在，保留「刪檔＝清空」語意）。
-        -- 每輪只嘗試一次；成功記一條、失敗 log-once（不重試刷屏）。pcall 已在 ensureZonesTemplateEmpty 內。
-        if MinidoracatZonesShared.ensureZonesTemplateEmpty() then
-            missingRegenFailReported = false
-            log("zones.json missing at runtime, regenerated empty template (zones cleared)")
-        elseif not missingRegenFailReported then
-            missingRegenFailReported = true
-            log("zones.json missing and empty-template regen failed (getFileWriter unavailable?), continuing with empty set")
-        end
-        raw = ""  -- 以空內容續行（清空區域）
-    end
+    lastReadError = nil
 
     local newLen = #raw
     if not force then
@@ -297,6 +270,7 @@ end
 Events.OnServerStarted.Add(function()
     if not isServer() then return end
     pollIntervalSeconds = MinidoracatZonesShared.getPollInterval()
+    log(MinidoracatZonesShared.storageNotice())
     lastPollMs = getTimestampMs()
     -- Task 3：範本生成前先修正原版 init 排序 quirk，讓刪檔重生的範本用正確語系（繁中）而非
     -- 被卡死的 EN fallback（見上方 resyncTranslatorLanguage 註解與反編譯佐證）。
@@ -307,14 +281,14 @@ Events.OnServerStarted.Add(function()
     if okMig and mig == "migrated" then
         log("legacy zones.txt migrated to zones.json (one-time; 42.20.1 re-allowed the .json extension)")
     elseif okMig and mig == false then
-        log("legacy zones.txt migration FAILED (oversize/IO/verify), zones.json untouched or reset to blank; will retry next start")
+        log("legacy zones.txt migration FAILED; check both storage locations, file contents and permissions before restarting")
     elseif not okMig then
         log("legacy migration raised: " .. tostring(mig))
     end
     -- 首次啟動：zones.json 不存在時寫一份含四個示範區域的範本（見 shared ensureZonesTemplate），
     -- 讓伺服器一開就有東西可看／照著改；失敗（getFileWriter 不可用等）僅 log 一條照常暖讀
     if not MinidoracatZonesShared.ensureZonesTemplate() then
-        log("zones.json template creation failed (getFileWriter unavailable?), loading current state as-is")
+        log("zones.json template not created; check storage locations, migration and permissions; loading current state as-is")
     end
     pollNow(true)  -- 強制首讀（此時尚無 client，廣播為 no-op，僅暖快取）
     Events.OnTick.Add(onTick)  -- C2：輪詢改由 OnTick wall-clock 計時，不再掛 EveryOneMinute

@@ -11,23 +11,34 @@
   `versionMin=42.20.1`（42.20.0 的 Lua 寫檔白名單不含 `.json`），但 `require=` 會連帶檢查
   主 MOD 的 `versionMin`，實際下限以主 MOD 為準；單人／多人皆可用
 
+## 到哪裡編輯區域
+
+多人只改伺服器的檔案，單機改自己的。以下從遊戲資料夾（預設 `Zomboid`，有指定 `-cachedir` 就用該目錄）算起：
+
+- 42.22.2：`Lua/MinidoracatMiniMapZones/zones.json`
+- 42.23 RC4：`mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json`，不是主地圖的資料夾。
+
+新版優先讀新位置，缺少該檔才回讀舊位置。**讀取不會搬檔**，生成範本和備份只寫入當前版本的位置。兩邊都有檔時，刪新檔可能讓舊區域重現。請寫 `{"zones":[]}` 清空。新檔空白又有舊檔時會停止自動生成與重載，請先比對兩份；讀不到、整檔解析失敗或超限時沿用上次成功載入的內容。
+
+**升級或回復**：先停服並暫停外部工具，分別備份兩邊的整個區域資料夾（含遷移記號及歷次備份）。如果沒有 `migratedToJsonV2.txt`，先跨資料夾比對 `zones.txt` 和 `zones.json`；即使檔名不同也不要直接合併，放在一起會優先搬入 TXT。確認哪份生效後才複製缺少的檔案，有衝突先停下核對。逐檔比對無誤後，將舊副本移出遊戲會讀取的位置。回舊版前先保全新版期間的修改，再依同樣步驟反向處理。外部程式只讀寫選定的一份；重新啟動後核對名稱、矩形和實際地圖，重置工具先預覽目標與受保護範圍，確認相符才恢復排程。地圖標示本身不提供保護。
+
 ## 特色
 
-- **伺服器自訂區域**：`Zomboid/Lua/MinidoracatMiniMapZones/zones.json` 定義區域，
+- **伺服器自訂區域**：用上方的 `zones.json` 定義區域，
   外部程式可直接寫入（活動範圍工具、重置區標記工具等）；伺服器驗證後即時廣播全體，
   輪詢間隔 sandbox 可調（`PollIntervalSeconds`，預設 60 秒）；新進玩家進服即同步全量
 - **檔名改回 `zones.json`（0.3.0）**：遊戲 42.20.0 曾把 `.json` 排除在 Lua 寫檔副檔名
   白名單之外（0.2.0 因此暫改 `zones.txt`），**42.20.1 已把 `.json` 加回**，故正典檔改回
   `zones.json`。0.2.0 的 `zones.txt` 首次啟動自動原樣搬入 `zones.json`（一次性，marker
   檔記錄；覆寫前若 `zones.json` 已有內容，會先原樣備份為 `zones.premigrate.bak.json`）。
-  之後執行期刪 `zones.json`＝清空區域、關服期間刪除＝下次啟動重生示範範本，兩者皆不會
-  從殘留的 `zones.txt` 復活。外部程式請改寫 `zones.json`。
+  若兩個位置的檔案衝突而無法確認哪份該搬，會中止遷移；先核對備份與內容再重啟。
+  已完成遷移就不會再從 `zones.txt` 復活。外部程式請改寫 `zones.json`。
   > 升級提醒：本包**不會**去猜磁碟上既有的 `zones.json` 是不是 42.19 時代的舊檔（那種推論
   > 會誤刪真實資料）。若你在 0.2.0 期間刪過 `zones.txt` 來清空區域、且機器上還留著更早的
   > `zones.json`，升級後可能看到舊區域重新出現——直接編輯或清空 `zones.json` 即可。
 - **純地圖顯示**：區域僅為視覺標示，不含 PVP／安全區等任何遊戲機制
 - **自動示範範本**：首次啟動自動生成四個示範區域（含多矩形 L 形），文字依伺服器語系
-  （本 MOD 的 12 種介面語言皆可；其他語系為英文）；執行期檔案被刪自動重生空範本
+  （本 MOD 的 12 種介面語言皆可；其他語系為英文）；執行期確認兩處都缺檔才重生空範本
 - **生成區域範本按鈕**：統一設定視窗語言下拉＋按鈕；確認視窗防誤按、現有檔先備份為
   `zones.<時間戳>.bak.json` 再覆寫；伺服器上需「管理模組」權限
 - **`/reloadzones`**：管理員聊天指令，立即強制重讀＋全體廣播（單機走本地重讀）
@@ -88,7 +99,7 @@
 
 ## 測試
 
-- `lua scripts/tests/test_zones_lua.lua`：114 案例（validator 上限／分包／權限守衛／
+- `lua scripts/tests/test_zones_lua.lua`：雙位置讀寫與故障注入（validator 上限／分包／權限守衛／
   範本生成／備份語意／SP fallback／寫檔副檔名白名單與 legacy 遷移狀態機）
 - `python scripts/tests/test_kahlua_globals.py`：Kahlua 缺失全域（next）靜態守衛
 - `python scripts/tests/test_tpl_strings.py`：四語範本常數與 UI.json 逐字鎖定

@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### 變更
+
+- **遊戲 42.23 的自訂區域改存到獨立資料夾**：伺服器管理員與單機玩家請先備份，照指南核對新舊位置，外部工具也要一起改。多人玩家不用搬檔，更新後請重新開服。
+
+### 修正
+
+- **區域檔暫時打不開時，地圖不再突然清空**：會保留上次載入的區域。新位置的空白檔遮住舊檔時，會暫停生成範本，請先核對兩份資料。
+
+> 技術要點：42.23 RC4 優先使用 `mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json`，缺檔時回讀 `Lua/MinidoracatMiniMapZones/zones.json`。清空請明確寫入 `{"zones":[]}`，別刪除新檔。
+
 ## [42.22.2-0.7.0] - 2026-11-11
 
 ### 變更

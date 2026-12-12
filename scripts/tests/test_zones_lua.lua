@@ -36,6 +36,7 @@ local serverDir = repoRoot ..
 local passCount, failed = 0, {}
 local function check(name, fn)
     local ok, err = pcall(fn)
+    _G.getModStorage, _G.getMyDocumentFolder, _G.fileExists = nil, nil, nil
     if ok then
         passCount = passCount + 1
         print("[PASS] " .. name)
@@ -425,6 +426,10 @@ local function newGenHarness(readerContent, bakFails, bakCorrupt, opts)
     opts = opts or {}
     MinidoracatZonesShared._migrateSessionResult = nil  -- 重置遷移 session 快取（每 check 獨立）
     local state = { writes = {}, files = {}, reads = {}, opts = opts }
+    local function visible(path)
+        if state.files[path] ~= nil then return state.files[path] end
+        if opts.oldRoot then return opts.oldRoot[path] end
+    end
     if not opts.noMarker then state.files[P_MARKER] = "handled" end
     if opts.markerV1 then state.files[P_MARKER_V1] = "handled" end
     if opts.legacy ~= nil then state.files[P_LEGACY] = opts.legacy end
@@ -433,7 +438,7 @@ local function newGenHarness(readerContent, bakFails, bakCorrupt, opts)
     _G.cacheFileExists = function(path)
         if state.opts.cacheExistsThrows then error("cacheFileExists boom") end
         if state.opts.legacyUnreadable and path == P_LEGACY then return true end
-        return state.files[path] ~= nil
+        return visible(path) ~= nil
     end
     _G.getFileReader = function(path, _)
         state.reads[path] = (state.reads[path] or 0) + 1
@@ -453,7 +458,7 @@ local function newGenHarness(readerContent, bakFails, bakCorrupt, opts)
         if state.opts.verifyThrows and path == P_CANON and state.files[path] ~= nil then
             return { readLine = function() error("io boom") end, close = function() end }
         end
-        local content = state.files[path]
+        local content = visible(path)
         if content == nil then return nil end  -- 檔不存在
         local pos = 1
         return {
@@ -498,6 +503,7 @@ local function newGenHarness(readerContent, bakFails, bakCorrupt, opts)
             return nil
         end
         if state.opts.markerFails and path == P_MARKER then return nil end  -- 模擬 marker 寫入失敗
+        state.files[path] = "" -- 開 writer 時就截斷，不等 close
         local rec = { path = path, parts = {} }
         state.writes[#state.writes + 1] = rec
         return {
@@ -505,17 +511,46 @@ local function newGenHarness(readerContent, bakFails, bakCorrupt, opts)
             close = function()
                 -- 落地到可讀檔案表（供讀回驗證）；bakCorrupt/canonCorrupt 落地不同內容模擬 PrintWriter 吞 IO
                 if state.opts.preBakPartial and path == P_PREBAK and #table.concat(rec.parts, "") > 0 then
-                    state.files[path] = "PARTIAL-BACKUP"  -- 非空但與寫入內容不符 → 讀回驗證失敗
+                    state.files[path] = rec.parts[1]:sub(1, 8)
                 elseif bakCorrupt and path:find("%.bak%.json$") then
                     state.files[path] = "CORRUPTED-BAK-DIFFERENT-FROM-EXPECTED"
                 elseif state.opts.canonCorrupt and path == P_CANON and #table.concat(rec.parts, "") > 0 then
-                    -- 只污染非空寫入（空寫入＝truncate 清空，模擬其成功落地）
-                    state.files[path] = "CORRUPTED-CANON-TRUNCATED"
+                    state.files[path] = rec.parts[1]:sub(1, 8)
+                elseif state.opts.replaceOnClose and path == P_CANON and #rec.parts[1] > 0 then
+                    state.files[path] = state.opts.replaceOnClose
                 else
                     state.files[path] = table.concat(rec.parts, "")
                 end
             end,
         }
+    end
+    if opts.oldRoot then
+        local read, write, exists = getFileReader, getFileWriter, cacheFileExists
+        local storage = {
+            reader = function(_, path) return read(path, false) end,
+            writer = function(_, path) return write(path, true, false) end,
+            exists = function(_, path) return exists(path) end,
+            delete = function(_, path)
+                assert(path == P_CANON and state.files[path] ~= nil)
+                if opts.deleteFails then return false end
+                state.files[path] = nil
+                return true
+            end,
+        }
+        _G.getModStorage = function(...)
+            assert(select("#", ...) == 0, "storage 必須由當前 Lua 來源決定，不可指定其他 MOD")
+            return storage
+        end
+        _G.getMyDocumentFolder = function() return "/cache" end
+        _G.fileExists = function(path)
+            if opts.unknownRoot then return nil end
+            local current = path:match("^/cache/mod_storage/minidoracatminimapzonesfor42/(.+)$")
+            if current then return state.files[current] ~= nil end
+            local old = assert(path:match("^/cache/Lua/(.+)$"), path)
+            return opts.oldRoot[old] ~= nil
+        end
+        -- 退回舊 API 或誤用其他 MOD 的根不能讓測試假綠。
+        _G.getFileReader, _G.getFileWriter, _G.cacheFileExists = nil, nil, nil
     end
     return state
 end
@@ -1122,7 +1157,7 @@ check("migrate(marker-exists-probe-throws): marker 讀不到＋存在性未知 �
     local current = '{ "zones": [ { "name": "current-data", "rects": [[5,5,6,6]] } ] }'
     local state = newGenHarness(current, false, false,
         { legacy = legacy, markerUnreadable = true, cacheExistsThrows = true })
-    assert(MinidoracatZonesShared.ensureZonesTemplate() == true, "未知應 fail closed 視為已處置")
+    assert(MinidoracatZonesShared.ensureZonesTemplate() == false, "marker 未知，拒絕寫入並回報失敗")
     assert(state.files[P_CANON] == current,
         "現有正典不得被殘留 legacy 覆蓋，實得: " .. tostring(state.files[P_CANON]))
     assert(#writesTo(state, P_CANON) == 0, "不應對 zones.json 有任何寫入")
@@ -1361,13 +1396,13 @@ check("migrate(k): legacy 存在但不可讀（reader nil＋cacheFileExists true
     assert(state.files[P_CANON] == legacy, "遷移內容應為 legacy 原樣")
 end)
 
-check("migrate(l): verify 讀回拋例外 → 收斂 false＋truncate，同 session 不被追認", function()
+check("migrate(l): verify 讀回拋例外 → 收斂 false、不清理未知內容，同 session 不被追認", function()
     _G.getTextOrNull = nil
     local legacy = '{ "zones": [ { "name": "existing", "rects": [[1,2,3,4]] } ] }'
     local state = newGenHarness(nil, false, false, { noMarker = true, legacy = legacy, verifyThrows = true })
     assert(MinidoracatZonesShared.ensureZonesTemplate() == false, "verify 例外應收斂為 false（非上拋）")
     assert(state.files[P_MARKER] == nil, "例外不應寫 marker")
-    assert(state.files[P_CANON] == "", "例外後半寫的 zones.json 應被 truncate 清空")
+    assert(state.files[P_CANON] == legacy and #writesTo(state, P_CANON) == 1, "不可讀時不能盲目清空")
     assert(MinidoracatZonesShared.ensureZonesTemplateEmpty() == false, "同 session 快取 false，不重跑")
     assert(state.files[P_MARKER] == nil, "同 session 不得經快速路徑追認")
 end)
@@ -2082,6 +2117,276 @@ local function newClientHarness(opts)
     dofile(clientDir .. "/MinidoracatMiniMapZonesClient.lua")
     return state
 end
+
+local oldZone = '{"zones":[{"name":"RC4Probe","rects":[[3000,4000,3020,4020]]}]}'
+local newZone = '{"zones":[{"name":"RC4Probe","rects":[[1000,2000,1020,2020]]}]}'
+
+check("RC4: SP 讀舊不搬，新檔優先，遮蔽、不可讀及損毀保留快取；明確清空與刪新回讀", function()
+    local old = { [P_CANON] = oldZone, [P_MARKER] = "", [P_LEGACY] = newZone }
+    local disk = newGenHarness(nil, false, false, { oldRoot = old, noMarker = true })
+    local sp = newClientHarness({ isSP = true })
+    sp.handlers.onGameStart()
+    assert(sp.providerFn()[1].rects[1].x1 == 3000 and #disk.writes == 0)
+    local function poll(text)
+        disk.files[P_CANON] = text
+        sp.nowMs = sp.nowMs + 61000
+        sp.handlers.onTick()
+        return sp.providerFn()
+    end
+    local valid = poll(newZone)
+    assert(valid[1].rects[1].x1 == 1000)
+    assert(poll("") == valid and poll(" ") == valid and poll("{") == valid)
+    disk.opts.canonUnreadable = true
+    assert(poll(oldZone) == valid)
+    disk.opts.canonUnreadable = false
+    assert(#poll('{"zones":[]}') == 0)
+    assert(poll(nil)[1].rects[1].x1 == 3000 and #disk.writes == 0)
+end)
+
+check("RC4: 舊檔生成先備份到新根，重開兩次不動舊檔也不覆蓋同名備份", function()
+    local old = { [P_CANON] = oldZone, [P_MARKER] = "handled" }
+    local disk = newGenHarness(nil, false, false, { oldRoot = old, noMarker = true })
+    local shared = MinidoracatZonesShared
+    local gen = shared.generateTemplateForLanguage(nil)
+    assert(gen.ok and gen.backedUp and old[P_CANON] == oldZone)
+    local bak = "MinidoracatMiniMapZones/" .. gen.bakName
+    assert(disk.files[bak] == oldZone and disk.files[P_MARKER] == nil)
+    for _ = 1, 2 do
+        shared._migrateSessionResult = nil
+        assert(shared.ensureZonesTemplate())
+        assert(shared.validateZones(MinidoracatZonesJson.decode(shared.readZonesForPoll())).count == 4)
+    end
+    assert(not shared.generateTemplateForLanguage(nil).ok and disk.files[bak] == oldZone)
+    assert(#disk.writes == 2 and old[P_CANON] == oldZone)
+end)
+
+check("RC4: 雙根空檔或位置未知時，範本與生成不能遮掉舊資料；單根空白照常修復", function()
+    for _, unknown in ipairs({ false, true }) do
+        local disk = newGenHarness("", false, false, {
+            oldRoot = unknown and {} or { [P_CANON] = oldZone }, unknownRoot = unknown,
+        })
+        assert(not MinidoracatZonesShared.ensureZonesTemplate())
+        assert(not MinidoracatZonesShared.generateTemplateForLanguage(nil).ok)
+        assert(#disk.writes == 0 and disk.files[P_CANON] == "")
+    end
+    local disk = newGenHarness("", false, false, { oldRoot = {} })
+    assert(MinidoracatZonesShared.ensureZonesTemplate())
+    assert(MinidoracatZonesShared.validateZones(MinidoracatZonesJson.decode(disk.files[P_CANON])).count == 4)
+end)
+
+check("RC4: 雙根 TXT 或來源未知不得結案，排除空白遮蔽後能從舊檔遷移", function()
+    local old = { [P_LEGACY] = oldZone }
+    for _,txt in ipairs({ "", "  ", newZone }) do
+        local disk = newGenHarness(nil, false, false, { oldRoot = old, noMarker = true, legacy = txt })
+        for i = 1, 2 do
+            MinidoracatZonesShared._migrateSessionResult = nil
+            assert(not MinidoracatZonesShared.ensureZonesTemplate() and #disk.writes == 0)
+        end
+        disk.files[P_LEGACY] = nil
+        disk.opts.unknownRoot = true
+        MinidoracatZonesShared._migrateSessionResult = nil
+        assert(not MinidoracatZonesShared.ensureZonesTemplate() and #disk.writes == 0)
+        disk.opts.unknownRoot = false
+        MinidoracatZonesShared._migrateSessionResult = nil
+        assert(MinidoracatZonesShared.ensureZonesTemplate() and disk.files[P_CANON] == oldZone)
+    end
+end)
+
+check("RC4: 只有舊 TXT，首次搬運半寫清空後不用備份也能恢復，再重開不重寫", function()
+    local old = { [P_LEGACY] = oldZone }
+    local disk = newGenHarness(nil, false, false, { oldRoot = old, noMarker = true, canonCorrupt = true })
+    assert(not MinidoracatZonesShared.ensureZonesTemplate())
+    assert(disk.files[P_CANON] == "" and not disk.files[P_PREBAK] and not disk.files[P_MARKER])
+    disk.opts.canonCorrupt = false
+    MinidoracatZonesShared._migrateSessionResult = nil
+    assert(MinidoracatZonesShared.ensureZonesTemplate())
+    assert(disk.files[P_CANON] == oldZone and disk.files[P_MARKER] and not disk.files[P_PREBAK])
+    local n = #disk.writes
+    MinidoracatZonesShared._migrateSessionResult = nil
+    assert(MinidoracatZonesShared.ensureZonesTemplate() and #disk.writes == n and old[P_LEGACY] == oldZone)
+end)
+
+check("遷移關檔時外部換入新資料，讀回不符不得清空或結案", function()
+    for _,external in ipairs({ newZone, "{changed" }) do
+        local disk = newGenHarness(nil, false, false, { noMarker = true, legacy = oldZone, replaceOnClose = external })
+        assert(not MinidoracatZonesShared.ensureZonesTemplate())
+        assert(disk.files[P_CANON] == external and #writesTo(disk, P_CANON) == 1 and not disk.files[P_MARKER])
+    end
+end)
+
+check("RC4: 無 V2 跨根 TXT 不覆蓋 JSON，同根遷移半寫後可憑原備份重試", function()
+    local old = { [P_LEGACY] = oldZone }
+    local disk = newGenHarness(newZone, false, false, { oldRoot = old, noMarker = true })
+    assert(not MinidoracatZonesShared.ensureZonesTemplate() and #disk.writes == 0)
+    old[P_CANON] = newZone
+    disk = newGenHarness(nil, false, false, { oldRoot = old, noMarker = true, canonCorrupt = true })
+    assert(not MinidoracatZonesShared.ensureZonesTemplate())
+    assert(disk.files[P_CANON] == nil and disk.files[P_PREBAK] == newZone and not disk.files[P_MARKER])
+    disk.opts.canonCorrupt = false
+    MinidoracatZonesShared._migrateSessionResult = nil
+    assert(MinidoracatZonesShared.ensureZonesTemplate())
+    assert(disk.files[P_CANON] == oldZone and disk.files[P_MARKER] and old[P_CANON] == newZone)
+    assert(#writesTo(disk, P_PREBAK) == 1)
+end)
+
+check("RC4: 升版前已備份或舊 JSON 原為空白，搬運中斷後仍能重試", function()
+    for _, original in ipairs({ "", newZone }) do
+        local old = { [P_LEGACY] = oldZone, [P_CANON] = original }
+        if original ~= "" then old[P_PREBAK] = original end
+        local disk = newGenHarness(nil, false, false, { oldRoot = old, noMarker = true, canonCorrupt = true })
+        assert(not MinidoracatZonesShared.ensureZonesTemplate())
+        assert(not disk.files[P_CANON] and old[P_CANON] == original and not disk.files[P_MARKER])
+        -- 已有收據時，即便上一次清理只清空、沒有移除新根，也應能收斂。
+        if old[P_PREBAK] then disk.files[P_CANON] = "" end
+        disk.opts.canonCorrupt = false
+        MinidoracatZonesShared._migrateSessionResult = nil
+        assert(MinidoracatZonesShared.ensureZonesTemplate() and disk.files[P_CANON] == oldZone)
+        assert(disk.files[P_MARKER] and not disk.files[P_PREBAK] and old[P_CANON] == original)
+    end
+end)
+
+check("RC4: 搬運已落地但 marker 失敗，後續外部編輯不回滾，只補 marker", function()
+    local old = { [P_LEGACY] = oldZone, [P_CANON] = newZone }
+    local disk = newGenHarness(nil, false, false, { oldRoot = old, noMarker = true, markerFails = true })
+    assert(not MinidoracatZonesShared.ensureZonesTemplate() and disk.files[P_CANON] == oldZone)
+    disk.files[P_CANON] = '{"zones":[]}'
+    disk.opts.markerFails = false
+    MinidoracatZonesShared._migrateSessionResult = nil
+    assert(MinidoracatZonesShared.ensureZonesTemplate() and disk.files[P_MARKER])
+    assert(disk.files[P_CANON] == '{"zones":[]}' and disk.files[P_PREBAK] == newZone and old[P_CANON] == newZone)
+end)
+
+check("RC4: 生成失敗只回復本次建立的半寫檔，保留原檔尾端空行與外部換入的檔案", function()
+    local source = oldZone .. "\n\n"
+    local old = { [P_CANON] = source }
+    local disk = newGenHarness(nil, false, false, { oldRoot = old, canonCorrupt = true })
+    local result = MinidoracatZonesShared.generateTemplateForLanguage(nil)
+    assert(not result.ok and result.backedUp and disk.files["MinidoracatMiniMapZones/" .. result.bakName] == source)
+    assert(disk.files[P_CANON] == nil and old[P_CANON] == source)
+    disk = newGenHarness(nil, false, false, { oldRoot = old, replaceOnClose = newZone })
+    assert(not MinidoracatZonesShared.generateTemplateForLanguage(nil).ok and disk.files[P_CANON] == newZone)
+    disk = newGenHarness(nil, false, false, { oldRoot = old, canonCorrupt = true, deleteFails = true })
+    assert(not MinidoracatZonesShared.generateTemplateForLanguage(nil).ok)
+    assert(disk.files[P_CANON] and old[P_CANON] == source)
+end)
+
+check("IO: exists 無回傳或非布林、readLine 中途無回傳，都不得覆寫", function()
+    local disk = newGenHarness(oldZone, false, false, { canonUnreadable = true })
+    local exists = cacheFileExists
+    for _, probe in ipairs({ function() end, function() return nil end, function() return 0 end }) do
+        _G.cacheFileExists = function(path)
+            if path == P_CANON then return probe() end
+            return exists(path)
+        end
+        assert(not MinidoracatZonesShared.ensureZonesTemplate())
+    end
+    _G.cacheFileExists = exists
+    _G.getFileReader = function()
+        local first = true
+        return { readLine = function() if first then first = false; return " " end end, close = function() end }
+    end
+    assert(not MinidoracatZonesShared.generateTemplateForLanguage(nil).ok)
+    assert(disk.files[P_CANON] == oldZone and #disk.writes == 0)
+end)
+
+check("IO: 備份 writer 第一次回 nil 不得再開來清空，marker 例外不清掉已搬內容", function()
+    local disk = newGenHarness(newZone, false, false, { noMarker = true, legacy = oldZone })
+    local write = getFileWriter
+    local attempts = 0
+    _G.getFileWriter = function(path, ...)
+        if path == P_PREBAK then
+            attempts = attempts + 1
+            if attempts == 1 then return nil end
+        end
+        if path == P_MARKER then error("marker IO") end
+        return write(path, ...)
+    end
+    assert(not MinidoracatZonesShared.ensureZonesTemplate())
+    assert(attempts == 1 and not disk.files[P_PREBAK] and disk.files[P_CANON] == newZone)
+    MinidoracatZonesShared._migrateSessionResult = nil
+    assert(not MinidoracatZonesShared.ensureZonesTemplate())
+    assert(disk.files[P_CANON] == oldZone and disk.files[P_PREBAK] == newZone)
+end)
+
+check("server: 缺檔重生寫成空檔，兩次 reload 均失敗且不廣播；外部補回後恢復", function()
+    local state = newServerHarness()
+    state.fileContent = oldZone
+    state.handlers.onServerStarted()
+    state.handlers.onTick()
+    local admin = { getRole = function() return { hasCapability = function() return true end } end }
+    local function reload()
+        state.sent = {}
+        state.handlers.onClientCommand("MinidoracatMiniMapZones", "reloadZones", admin, {})
+        state.handlers.onTick()
+        return state.sent[1][4]
+    end
+    state.fileContent = nil
+    local writer = getFileWriter
+    _G.getFileWriter = function(...)
+        local w = writer(...)
+        w.write = function() end
+        return w
+    end
+    for i = 1, 2 do
+        local result = reload()
+        assert(state.fileContent == "" and not result.ok and result.count == 1 and #state.sent == 1)
+    end
+    state.fileContent = newZone
+    assert(reload().ok and MinidoracatZonesShared.unpackZone(state.sent[2][3].zones[1]).rects[1].x1 == 1000)
+end)
+
+check("RC4: 單機缺檔重生只寫出空檔，保留快取到外部補回", function()
+    local disk = newGenHarness(oldZone, false, false, { oldRoot = {} })
+    local sp = newClientHarness({ isSP = true })
+    sp.handlers.onGameStart()
+    local cached = sp.providerFn()
+    assert(cached[1].rects[1].x1 == 3000)
+    disk.files[P_CANON] = nil
+    local storage = getModStorage()
+    local writer = storage.writer
+    storage.writer = function(...)
+        local w = writer(...)
+        w.write = function() end
+        return w
+    end
+    local function poll()
+        sp.nowMs = sp.nowMs + 61000
+        sp.handlers.onTick()
+        return sp.providerFn()
+    end
+    assert(poll() == cached and disk.files[P_CANON] == "" and poll() == cached)
+    disk.files[P_CANON] = newZone
+    assert(poll()[1].rects[1].x1 == 1000)
+end)
+
+check("server: reader 暫時失敗不廣播空集；缺檔重生前外部補回，直接採新座標", function()
+    local state = newServerHarness()
+    state.fileContent = oldZone
+    state.handlers.onServerStarted()
+    state.handlers.onTick()
+    state.sent = {}
+    local read = getFileReader
+    local admin = { getRole = function() return { hasCapability = function() return true end } end }
+    local function reload()
+        state.handlers.onClientCommand("MinidoracatMiniMapZones", "reloadZones", admin, {})
+        state.handlers.onTick()
+    end
+    _G.getFileReader = function() return nil end
+    reload()
+    local result = state.sent[1][4]
+    assert(not result.ok and result.count == 1 and #state.sent == 1 and state.writerCalls == 0)
+    state.fileContent, state.sent = nil, {}
+    local first = true
+    _G.getFileReader = function(path, ...)
+        if first then first = false; return nil end
+        state.fileContent = newZone
+        return read(path, ...)
+    end
+    reload()
+    local packet = state.sent[2][3]
+    assert(state.sent[1][4].ok and state.writerCalls == 0 and packet.count == 1)
+    assert(MinidoracatZonesShared.unpackZone(packet.zones[1]).rects[1].x1 == 1000)
+end)
 
 check("client(fix2): 完整 zone API（provider＋action＋zoneApiVersion>=1）→ 註冊 provider＋action", function()
     local state = newClientHarness()

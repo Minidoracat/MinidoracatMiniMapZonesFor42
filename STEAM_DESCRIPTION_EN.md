@@ -16,7 +16,7 @@ Keep every Minidoracat MiniMap series mod up to date and restart the game after 
 
 [h2]🚀 Quick start[/h2]
 [olist]
-[*] Start the server or a singleplayer game once after installing; a zones template file is created automatically
+[*] A fresh install creates a template on first launch. Before upgrading to 42.23, see the guide below for the new file location
 [*] Edit the demo zones or add your own
 [*] Save and wait for the automatic refresh, or have an admin type [b]/reloadzones[/b] to refresh right away
 [*] Players open the minimap or world map and see the zones

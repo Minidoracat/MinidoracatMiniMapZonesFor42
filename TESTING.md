@@ -21,15 +21,16 @@ boot 冒煙兩輪、500 zone 分包壓測、壞 JSON 三態）已在 US-009 通�
 
 ## 1. SP 單機：本地 zones.json 顯示
 
-**放置路徑**（伺服器讀不到時 client 走本地 fallback，US-006 定案）：
+**放置路徑**（真單機才讀本機；多人只讀伺服器。指定 `-cachedir` 時取代 `%USERPROFILE%\Zomboid`）：
 
 ```
-%USERPROFILE%\Zomboid\Lua\MinidoracatMiniMapZones\zones.json
+42.22.2    %USERPROFILE%\Zomboid\Lua\MinidoracatMiniMapZones\zones.json
+42.23 RC4  %USERPROFILE%\Zomboid\mod_storage\minidoracatminimapzonesfor42\MinidoracatMiniMapZones\zones.json
 ```
 
 > **首次啟動自動範本**：server 啟動或 SP 首次進世界時，若上述路徑無 zones.json，會自動產生一份含
 > 四個示範區域（West Point 警局／Rosewood 消防局／March Ridge 地堡／Riverside 多矩形 L 形）的範本，
-> 進遊戲即可看到，可直接修改或刪除。下方 sample 為手動覆寫時的參考格式。
+> 進遊戲即可看到，可直接修改。42.23 會先找新檔，找不到會讀舊檔而不搬移。
 
 **sample `zones.json`**（Muldraugh 與 West Point 各一塊，含填色＋框線＋名稱）：
 
@@ -81,10 +82,7 @@ boot 冒煙兩輪、500 zone 分包壓測、壞 JSON 三態）已在 US-009 通�
 
 ## 2. MP：本機 dedicated server ＋ 雙客戶端
 
-伺服器讀 `%USERPROFILE%\Zomboid\Lua\MinidoracatMiniMapZones\zones.json`（cache root，
-非 `Server\<servername>\` 底下；已驗證 `getFileReader` 解析路徑，見
-`MinidoracatMiniMapZonesServer.lua:11`）。除非伺服器以 `-cachedir` 指定其他 cache 目錄，
-否則固定是此路徑。伺服器權威，client 不自行讀檔。
+用上方對應版本的伺服器目錄。不要用主 MOD 目錄，也不要替多人客戶端放檔。
 
 - [ ] 伺服器放好 zones.json → 開 server → 客戶端 A 進服
       **預期**：A 進服即收到當前全量區域並顯示（`OnGameStart` 送 `requestZones`）。
@@ -92,8 +90,11 @@ boot 冒煙兩輪、500 zone 分包壓測、壞 JSON 三態）已在 US-009 通�
       **預期**：B 一進來就看到與 A 相同的當前全量（新進玩家全量同步，AC-1）。
 - [ ] 伺服器執行中，由外部改寫 zones.json（加/改一塊）
       **預期**：≤ `PollIntervalSeconds`+5s 內 A 與 B **兩台**同步更新（輪詢偵測變化→廣播）。
-- [ ] 刪除伺服器上的 zones.json（或清空）
-      **預期**：下一輪輪詢後兩客戶端區域清空（送空集原子套用）。
+- [ ] 將生效檔改成 `{"zones":[]}`，下一輪兩客戶端區域清空。
+- [ ] 42.23 在隔離副本放同名同筆數、不同座標的舊檔 A、新檔 B、主地圖同名檔 C。
+      **預期**：只顯示 B；改 B 後輪詢與 `/reloadzones` 各驗一次，重啟兩次仍一致。挪開 B 後讀 A，從不讀 C。
+- [ ] 新檔空白遮住舊檔、不可讀、損毀、超限各驗一次。保留快取、不廣播；解除異常後能重新載入。
+- [ ] 同步切換外部工具的路徑，用預覽檢查名稱、矩形右下排他端點、命中的區塊與另設的保護排除。
 - [ ] dedicated server 設定介面找到 `PollIntervalSeconds`，改為 30 → 重啟 server
       **預期**：輪詢節奏跟著變快（改檔後約 30s 內生效）；預設 60s 下 `server-console.txt`
       無 tick 過載警告、遊玩無可感知卡頓（AC-1b）。
@@ -119,11 +120,11 @@ MOD 選項頁的語言下拉＋「生成區域範本」按鈕（伺服器上需 
 - [ ] 按下按鈕
       **預期**：先跳出 Yes/No 確認視窗（顯示選定語言＋「現有 zones.json 會先備份為 zones.<時間戳>.bak.json 再覆寫」）；
       按 No＝什麼都不發生、檔案不動。
-- [ ] 確認視窗按 Yes、zones.json 不存在或空白時
+- [ ] 確認視窗按 Yes、zones.json 不存在或只有單一位置空白時
       **預期**：直接寫入含四個示範區域的 zones.json 並立即套用（不產生 .bak.json）；回饋「範本已寫入 …」。
 - [ ] 確認視窗按 Yes、zones.json 已有內容時
-      **預期**：先把舊 zones.json 原樣備份為同目錄時間戳檔 `zones.<YYYYMMDD-HHMMSS>.bak.json`
-      （每次生成各自保留、不互相覆蓋；同秒內連按同名覆蓋屬可接受），再覆寫 zones.json 並立即套用；
+      **預期**：先把讀入的內容備份到當前版本的 `zones.<時間戳>.bak.json`（遇同名即中止），
+      再覆寫 zones.json 並立即套用；42.23 只寫新位置，舊檔保持不變；
       回饋「舊 zones.json 已備份為 zones.<時間戳>.bak.json，範本已寫入」（顯示實際檔名）。
 - [ ] 連按兩次生成（間隔 >1 秒）
       **預期**：目錄出現兩個不同時間戳的 .bak.json，前一個備份不被後一個覆蓋。
@@ -137,21 +138,21 @@ MOD 選項頁的語言下拉＋「生成區域範本」按鈕（伺服器上需 
 
 ## 3c. 0.2.0 → 0.3.0 檔名遷移（`zones.txt` → `zones.json`，一次性）
 
-在 `%USERPROFILE%\Zomboid\Lua\MinidoracatMiniMapZones\` 手動布置狀態後啟動遊戲／伺服器，
-看 console 是否出現 `legacy zones.txt migrated to zones.json (one-time; ...)`。
-每次測試前請先刪掉 `migratedToJsonV2.txt`（marker）讓遷移重跑。
+每案使用全新隔離目錄，在上方位置布置檔案。未指定時兩處均不放 `migratedToJsonV2.txt`。
+觀察主控台的遷移結果、兩個實體目錄和下一次啟動讀到的座標。
 
 - [ ] 只有 `zones.txt`（有內容）、無 `zones.json`
       **預期**：`zones.json` 出現且內容與 `zones.txt` 逐行相同；`migratedToJsonV2.txt` 產生；
       區域照 `zones.txt` 的內容顯示。`zones.txt` 保持原樣不被刪（Lua 無刪檔 API）。
-- [ ] `zones.txt`（有內容）＋ `zones.json`（不同內容，模擬 42.19 舊副本）
+- [ ] 同一位置的 `zones.txt`（有內容）＋ `zones.json`（不同內容，模擬 42.19 舊副本）
       **預期**：`zones.json` 被 `zones.txt` 內容覆寫；覆寫前的舊內容原樣保留在
       `zones.premigrate.bak.json`。
 - [ ] 只有 `zones.json`（有內容）、無 `zones.txt`（42.19 使用者直上 0.3.0）
       **預期**：`zones.json` **一位元組不動**、照常顯示；只多出 marker。
-- [ ] marker 已存在後刪掉 `zones.json`（關服期間）
+- [ ] 42.23 無 marker、舊位置 TXT 與新位置 JSON 內容不同：遷移中止，不得覆蓋或補 marker。
+- [ ] marker 已存在後挪開所有位置的 `zones.json`（關服期間）
       **預期**：下次啟動重生四區域示範範本，**不會**從殘留的 `zones.txt` 復活舊資料。
-- [ ] 遷移完成後（marker 已在）執行期刪 `zones.json`
+- [ ] 遷移完成後（marker 已在）執行期挪開所有位置的 `zones.json`
       **預期**：≤ `PollIntervalSeconds` 內重生空範本（`{"zones": []}`），區域清空。
 
 > 已知行為（刻意設計）：本包**不會**去猜既有的 `zones.json` 是不是 42.19 時代的舊檔。

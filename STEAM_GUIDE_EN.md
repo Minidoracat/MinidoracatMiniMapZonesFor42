@@ -16,7 +16,9 @@ Zones lets a server mark custom areas on the minimap and the world map (a transl
 {{img:01-server-zones-demo-en.jpg}}
 [olist]
 [*] [b]Install[/b]: the main mod [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url] and this mod (the game version follows the main mod: currently Build 42.21.0 or later), then start the server once (in singleplayer, just load a game).
-[*] [b]Find the template[/b]: generated at [b]Zomboid/Lua/MinidoracatMiniMapZones/zones.json[/b], with four demo zones written in the server's language.
+[*] [b]Find the file[/b] on the server (or your computer in singleplayer). Paths start at Zomboid or your custom -cachedir. A fresh install creates four demo zones.
+42.22.2: [b]Lua/MinidoracatMiniMapZones/zones.json[/b]
+42.23 RC4: [b]mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json[/b], separate from the main map mod.
 [*] [b]Edit[/b]: change the demo zones or add your own, then save.
 [*] [b]Apply[/b]: wait for the automatic refresh (60 seconds by default), or have an admin type [b]/reloadzones[/b] in chat to apply it immediately — no restart needed.
 [/olist]
@@ -31,10 +33,11 @@ Zones lets a server mark custom areas on the minimap and the world map (a transl
 [*] [b]Re-read now[/b]: re-reads and broadcasts right away, then reports how many zones were loaded or why it failed.
 [*] [b]Permission[/b]: on a server it needs the "manage mods" permission; in singleplayer it simply re-reads the local file.
 [/list]
-[h3]Deleting zones.json[/h3]
+[h3]Switching versions and clearing zones[/h3]
 [list]
-[*] [b]While the server runs[/b]: clears all zones (an empty file is recreated).
-[*] [b]While the server is off[/b]: the next start generates the demo template again.
+[*] If the new file is missing, the game reads the old file without moving it. Deleting the new file may bring back old zones. To clear the map, save [code]{"zones":[]}[/code]
+[*] Stop the server and external tools. Back up both zone folders separately. Without migratedToJsonV2.txt, compare zones.txt and zones.json across both folders before copying anything. Putting them together gives the TXT file priority. Resolve conflicts first, then copy only missing files. Verify the copies and archive the originals outside both locations. Preserve newer edits before rolling back, too.
+[*] If the new file is blank and the old one still exists, generation stops. Check both files. If neither exists, the game creates an empty template while running or a demo template at startup.
 [/list]
 === 🧰 Generate zones template button
 [list]
@@ -45,8 +48,8 @@ Zones lets a server mark custom areas on the minimap and the world map (a transl
 [/list]
 [h3]Does it overwrite my file?[/h3]
 [list]
-[*] [b]zones.json missing or empty[/b]: the template is written directly.
-[*] [b]zones.json has content[/b]: it is first backed up to a timestamped file (e.g. zones.20260101-120000.bak.json; each generation keeps its own backup), then overwritten.
+[*] [b]No file or a single blank file[/b]: the template is written directly.
+[*] [b]Existing content[/b]: a timestamped backup (e.g. zones.20260101-120000.bak.json) is saved before overwriting. In 42.23 both the backup and the template go to the new location even if the original was read from the old one.
 [*] [b]Backup fails[/b]: zones.json is left untouched.
 [/list]
 [h3]What's in the template[/h3]
@@ -97,7 +100,7 @@ The file is JSON, read as UTF-8, so zone names can be in any language.
 [*] [b]Building-sized zones[/b] (longest side of the whole zone 100 tiles or less): simplify automatically with zoom — a single block at mid zoom, hidden when zoomed far out, full detail up close. No field needed.
 [*] [b]Limits[/b]: up to 2000 zones, up to 64 rectangles per zone, and a file size of about 1 MB. With many zones you hit the file size limit first (2000 zones leave about 500 bytes each), so save the file as compact JSON without indentation.
 [*] [b]Mistakes[/b]: malformed zones, or zones past the count limit, are skipped and logged in the server log; the other zones still show. A file larger than about 1 MB is not loaded at all (it is logged) and the map keeps the zones from the last successful load; if the file is too large when the server starts, no custom zones show.
-[*] [b]External tools[/b]: event-area tools, reset-zone marker tools, etc. can write zones.json directly.
+[*] [b]External tools[/b]: switch to the same zone file. Never write both copies. After restarting, check the names and rectangles on the map. Preview reset targets and exclusions before resuming any jobs. Zone counts alone do not prove a match, and map labels do not protect areas.
 [*] [b]Full format reference[/b]: [url=https://github.com/Minidoracat/MinidoracatMiniMapZonesFor42]GitHub README[/url]
 [/list]
 === ⚙️ Player settings
@@ -129,7 +132,7 @@ All in the main mod's unified settings window:
 [/list]
 [h3]What about my old zones.txt?[/h3]
 [list]
-[*] It is moved into zones.json automatically on first launch; if zones.json already had content, it is backed up to zones.premigrate.bak.json first.
+[*] On first launch the mod imports it into zones.json, backing up existing content as zones.premigrate.bak.json first. If conflicting locations prevent the import, check both folders and backups before restarting.
 [*] External tools should write zones.json from now on.
 [/list]
 [h3]Where are the vanilla resource points (military, medical, supermarket…)?[/h3]
