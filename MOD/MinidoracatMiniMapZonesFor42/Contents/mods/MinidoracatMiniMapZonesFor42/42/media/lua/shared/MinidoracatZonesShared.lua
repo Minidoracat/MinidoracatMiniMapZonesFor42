@@ -32,10 +32,10 @@ MinidoracatZonesShared = MinidoracatZonesShared or {}
 -- 反覆過）；備份檔為 zones.<時間戳>.bak.json——ZomboidFileSystem.getFileExtension 取
 -- **最後一個點之後**（:1436-1440），故 extension＝json 過白名單，裸 .bak 仍寫不出。
 -- 白名單比對走 Set.of 且不 lower-case ⇒ **大小寫敏感**，副檔名一律小寫。
--- versionMin=42.20.1 把 42.20.0 擋在門外（ChooseGameInfo.isAvailableSelf :640-644），
--- 不讓 0.2.0 那種「寫檔靜默全滅」重演。
+-- 42.23.0 起讀寫改走 ModStorage（只擋 FORBIDDEN_EXTENSIONS 黑名單，ModStorage.java:28-52,207-214），
+-- json 與 .bak.json 照常可寫；versionMin=42.23.0（getModStorage 自 42.23 才有）。
 --
--- zones.txt 為 0.2.0 legacy——僅讀（getFileReader 無白名單，LuaManager.java:5919-5950）、
+-- zones.txt 為 0.2.0 legacy——僅讀（ModStorage reader 不看副檔名）、
 -- 永不寫，首次啟動一次性遷移進 zones.json（見 migrateLegacyZones）。
 -- 外部程式 0.3.0 起請改寫 zones.json。
 -------------------------------------------------------------------------------
@@ -574,30 +574,16 @@ function MinidoracatZonesShared.getPollInterval()
 end
 
 -------------------------------------------------------------------------------
--- 42.23 RC4 ModStorage.java:105-126,154-185,217-234：逐檔回讀舊根，寫入只到本 MOD。
--- 42.22.2 LuaManager.java:5571,5910,6687：相同相對路徑，根為 cachedir/Lua。
+-- 42.23.0 ModStorage.java:105-126,154-185,217-234：逐檔回讀舊根，寫入只到本 MOD。
+-- 舊根是 42.22.2 以前的 cachedir/Lua（相同相對路徑），只回讀、不寫。
 local STORAGE_ROOT = "mod_storage/minidoracatminimapzonesfor42/"
 
-local function openReader(path)
-    -- compat-4222: 穩定後刪 getFileReader 分支，保留 ModStorage reader。
-    if getModStorage ~= nil then return getModStorage():reader(path) end
-    return getFileReader(path, false)
-end
-
-local function openWriter(path)
-    -- compat-4222: 穩定後刪 getFileWriter 分支，保留 ModStorage writer。
-    if getModStorage ~= nil then return getModStorage():writer(path) end
-    return getFileWriter(path, true, false)
-end
-
-local function existsInStorage(path)
-    -- compat-4222: 穩定後刪 cacheFileExists 分支，保留 ModStorage exists。
-    if getModStorage ~= nil then return getModStorage():exists(path) end
-    return cacheFileExists(path)
-end
+local function openReader(path) return getModStorage():reader(path) end
+local function openWriter(path) return getModStorage():writer(path) end
+local function existsInStorage(path) return getModStorage():exists(path) end
 
 -- 只探測自家固定檔案的實體位置；合併的 exists/list 看不出遮蔽。絕對路徑不用來讀寫。
--- RC4 LuaManager.java:5701,8781；Core.java:1253：跟隨當前角色的 -cachedir。
+-- 42.23.0 LuaManager.java:5701,8781；Core.java:1253：跟隨當前角色的 -cachedir。
 local function locations(path)
     local base = getMyDocumentFolder() .. "/"
     local current = fileExists(base .. STORAGE_ROOT .. path)
@@ -610,14 +596,10 @@ end
 
 function MinidoracatZonesShared.storageNotice()
     local path = MinidoracatZonesShared.zonesPath()
-    -- compat-4222: 穩定後刪 Lua 單根提示，保留新根與逐檔回讀警告。
-    if getModStorage ~= nil then
-        local ok, roots = pcall(locations, path)
-        return "write: " .. STORAGE_ROOT .. path .. "; fallback: Lua/" .. path
-            .. "; files present: " .. tostring(ok and roots or "unknown")
-            .. ". Removing the current file can expose the old one; check external tools."
-    end
-    return "read/write: Lua/" .. path
+    local ok, roots = pcall(locations, path)
+    return "write: " .. STORAGE_ROOT .. path .. "; fallback: Lua/" .. path
+        .. "; files present: " .. tostring(ok and roots or "unknown")
+        .. ". Removing the current file can expose the old one; check external tools."
 end
 --
 -- 字串是否含非空白字元（byte 掃描，**不用 pattern**）。空白＝space(32) 與控制字元 9(TAB)
@@ -737,7 +719,7 @@ end
 -- legacy 遷移 marker（0.3.0）：MinidoracatMiniMapZones/migratedToJsonV2.txt，不代表已換根。
 -- 語意＝「0.2.0 的 zones.txt 已一次性處置完畢，之後 zones.json 是唯一正典」。marker 存在後，
 -- 兩處都缺 JSON 才重生範本（執行中為空，啟動時含示範），不會再從 TXT 搬運。
--- RC4 刪新檔可能露出舊 JSON，清空請存 {"zones":[]}。
+-- 42.23 刪新檔可能露出舊 JSON，清空請存 {"zones":[]}。
 --
 -- 為何**不**讀 0.2.0 的 V1 marker（legacyMigratedV1.txt）來判定既存 zones.json 是不是
 -- 過期殘骸（設計上刻意放棄的一條路，codex 對抗式審查抓出）：V1 marker 在 0.2.0 有四種
@@ -808,9 +790,9 @@ local function truncateFile(path, intended, wasLegacy)
     return back == ""
 end
 
--- 寫檔＋逐行讀回驗證。**PZ 的 getFileWriter 包 java PrintWriter，IO 失敗被吞不拋**
--- （42.20.2 反編譯：getFileWriter LuaManager.java:6729-6765 只在建構期 catch IOException，
--- 包裝類 LuaFileWriter:12751-12770 的 write/close 直接轉呼 PrintWriter——PrintWriter 自身
+-- 寫檔＋逐行讀回驗證。**PZ 的 writer 包 java PrintWriter，IO 失敗被吞不拋**
+-- （42.23.0 ModStorage.java:175-185 只在建構期 catch IOException，回傳的 LuaFileWriter
+-- 的 write/close 直接轉呼 PrintWriter——PrintWriter 自身
 -- 吞 IOException 只設旗標）→ write/close 回來不代表資料真的落地，故凡是「資料不可遺失」
 -- 的寫入一律走此函式（遷移搬運、遷移前備份、生成按鈕備份）。
 local function writeAndCheck(w, path, content)
@@ -850,7 +832,7 @@ end
 local function readZonesFile()
     local path = MinidoracatZonesShared.zonesPath()
     local raw, reason = readFileCappedStrict(path)
-    if getModStorage ~= nil and raw and not MinidoracatZonesShared.hasNonBlank(raw) then
+    if raw and not MinidoracatZonesShared.hasNonBlank(raw) then
         local ok, roots = pcall(locations, path)
         if not ok or (roots ~= "current" and roots ~= "legacy") then
             return false, "is blank; check both storage locations"
@@ -882,7 +864,7 @@ end
 -- 事先存在；反向時正典 zones.json 極可能是 42.19 時代的過期副本（0.2.0 從不寫它、Lua 也
 -- 刪不掉）。若沿用早退順序，過期副本會被當成正典保留、使用者 0.2.0 期間的真實資料
 -- （在 zones.txt）反而被丟棄。來源明確時優先搬 legacy，覆寫前先備份至
--- zones.premigrate.bak.json；RC4 雙根有歧義則先停寫。
+-- zones.premigrate.bak.json；42.23 雙根有歧義則先停寫。
 --
 -- session 快取：終態（"migrated"/"none"/false）本 session 只算一次——防 oversize legacy
 -- 被 pollNow→ensureZonesTemplateEmpty 穩態迴圈每輪重掃 1MB。false 亦快取（本 session
@@ -910,15 +892,12 @@ local function migrateLegacyZonesBody()
     -- legacy 永不遷移）；nil＝確定不存在。
     local content = readFileCappedStrict(legacyPath)
     if content == false then return false end
-    local txtRoot
-    if getModStorage ~= nil then
-        txtRoot = locations(legacyPath)
-        -- 新根空 TXT 也會遮住舊 TXT，不能先結案再檢查來源。
-        if content == nil then
-            if txtRoot ~= "missing" then return false end
-        elseif txtRoot ~= "current" and txtRoot ~= "legacy" then
-            return false
-        end
+    local txtRoot = locations(legacyPath)
+    -- 新根空 TXT 也會遮住舊 TXT，不能先結案再檢查來源。
+    if content == nil then
+        if txtRoot ~= "missing" then return false end
+    elseif txtRoot ~= "current" and txtRoot ~= "legacy" then
+        return false
     end
     if not content or not MinidoracatZonesShared.hasNonBlank(content) then return finishNoCarryOver() end
     -- 尾端換行剝除：readLine 拿不到行終止符，"...}\n\n" 結尾會多出空行——若保留，寫出後
@@ -929,7 +908,7 @@ local function migrateLegacyZonesBody()
         content = string.sub(content, 1, #content - 1)
     end
 
-    if getModStorage ~= nil and not pcall(MinidoracatZonesJson.decode, content) then return false end
+    if not pcall(MinidoracatZonesJson.decode, content) then return false end
     local existing = readFileCappedStrict(jsonPath)
     if existing == false then return false end  -- 超限或不可讀：備份不了就不覆寫
     if existing == content then
@@ -961,17 +940,14 @@ local function migrateLegacyZonesBody()
         and MinidoracatZonesShared.hasNonBlank(bakContent)
         and pcall(MinidoracatZonesJson.decode, bakContent)
     local jsonBlank = type(existing) ~= "string" or not MinidoracatZonesShared.hasNonBlank(existing)
-    local jsonRoot
-    if getModStorage ~= nil then
-        jsonRoot = locations(jsonPath)
-        -- 只有舊 TXT 時沒有原 JSON 可備份；有舊 JSON 則必須沿用有效收據（可能在升版前建立）。
-        local retry = txtRoot == "legacy" and ((jsonBlank and jsonRoot == "current")
-            or (jsonRoot == "both" and bakDone and (jsonBlank or existing ~= bakContent)))
-        if existing == nil then
-            if jsonRoot ~= "missing" then return false end
-        elseif jsonRoot ~= txtRoot and not retry then
-            return false
-        end
+    local jsonRoot = locations(jsonPath)
+    -- 只有舊 TXT 時沒有原 JSON 可備份；有舊 JSON 則必須沿用有效收據（可能在升版前建立）。
+    local retry = txtRoot == "legacy" and ((jsonBlank and jsonRoot == "current")
+        or (jsonRoot == "both" and bakDone and (jsonBlank or existing ~= bakContent)))
+    if existing == nil then
+        if jsonRoot ~= "missing" then return false end
+    elseif jsonRoot ~= txtRoot and not retry then
+        return false
     end
     if bakDone then
         if not jsonBlank and existing ~= bakContent then
@@ -999,7 +975,7 @@ local function migrateLegacyZonesBody()
     -- 直接 truncate 會把它銷毀，而備份裡只有更早的版本。臨寫前再讀一次比對，不同就中止
     -- （不寫 marker，下次啟動重新評估）。無法完全消除窗口（Lua 沒有原子開檔），但把它從
     -- 「讀檔＋備份＋驗證」整段縮到「比對→getFileWriter」兩步之間。
-    if jsonRoot and (locations(jsonPath) ~= jsonRoot or locations(legacyPath) ~= txtRoot) then return false end
+    if locations(jsonPath) ~= jsonRoot or locations(legacyPath) ~= txtRoot then return false end
     if storageFileExists(markerPath()) ~= false or readFileCappedStrict(jsonPath) ~= existing then return false end
 
     local verified, opened = writeFileVerified(jsonPath, content)
@@ -1091,10 +1067,9 @@ end
 -- 生成指定語系範本（設定頁面按鈕觸發）。langCode: nil＝跟隨當前（tplText/getText）；
 -- "CH"/"CN"/"EN"/"JP"＝從 TPL_STRINGS_JSON 取對應語言（不動 Translator）。
 -- 確認 zones.json 不存在／單根全空白 → 直接寫（backedUp=false）；雙根空白遮蔽則中止。
--- 已有內容 → 先備份到當前寫入根的 zones.<時間戳>.bak.json。42.22.2 的副檔名白名單
--- 只看最後一個點之後，裸 .bak 寫不出；RC4 即使讀自舊根，備份也只寫在新根。
+-- 已有內容 → 先備份到當前寫入根的 zones.<時間戳>.bak.json；即使讀自舊根，備份也只寫在新根。
 -- 同名或無法確定備份是否存在就中止；備份成功才覆寫 zones.json（backedUp=true）。
--- 備份失敗（getFileWriter 回 nil／IO 例外）→ 中止，zones.json 一位元組不動、回 ok=false
+-- 備份失敗（writer 回 nil／IO 例外）→ 中止，zones.json 一位元組不動、回 ok=false
 -- ——絕不在沒有備份的情況下覆蓋使用者的 zones.json。
 -- 回傳 { ok = bool, wrotePath = "zones.json"|nil, backedUp = bool, bakName = string|nil }。
 -- 全段 pcall（組字/decode/IO 任一失敗都回 ok=false 不炸呼叫端；桌面測試對 CJK \u 的
@@ -1140,9 +1115,8 @@ function MinidoracatZonesShared.generateTemplateForLanguage(langCode)
         local sep = getFileSeparator()
         local zonesPath = MinidoracatZonesShared.zonesPath()
         local old = readZonesFile()
-        local root
-        if getModStorage ~= nil then root = locations(zonesPath) end
-        if old == false or (getModStorage ~= nil and (not root or (root == "missing") ~= (old == nil))) then
+        local root = locations(zonesPath)
+        if old == false or not root or (root == "missing") ~= (old == nil) then
             return { ok = false, wrotePath = nil, backedUp = false, bakName = nil }
         end
         local hasContent = type(old) == "string" and MinidoracatZonesShared.hasNonBlank(old)
@@ -1164,7 +1138,7 @@ function MinidoracatZonesShared.generateTemplateForLanguage(langCode)
         -- TOCTOU 收窄（同 migrateLegacyZonesBody／writeZonesTemplate）：讀 old＋備份的這段期間，
         -- 外部工具可能剛寫進新資料；直接覆寫會把它銷毀，而備份裡只有更早的版本。臨寫前重讀比對，
         -- 不同即中止（zones.json 一位元組不動；備份已寫成，bakName 照樣回報讓使用者知道在哪）。
-        if (root and locations(zonesPath) ~= root) or readZonesFile() ~= old then
+        if locations(zonesPath) ~= root or readZonesFile() ~= old then
             return { ok = false, wrotePath = nil, backedUp = backedUp, bakName = bakName }
         end
         -- 寫後讀回驗證：PrintWriter 吞 IO 不拋，沒驗證就回 ok=true 等於謊報成功。

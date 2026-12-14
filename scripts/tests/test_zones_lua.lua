@@ -33,8 +33,30 @@ local sharedDir = repoRoot ..
 local serverDir = repoRoot ..
     "/MOD/MinidoracatMiniMapZonesFor42/Contents/mods/MinidoracatMiniMapZonesFor42/42/media/lua/server"
 
+-- 42.23 起本包只走 ModStorage。預設把它轉接到各案自己 stub 的 getFileReader／getFileWriter／
+-- cacheFileExists（呼叫時才取，晚綁定），舊 Lua 根為空；雙根情境由 newGenHarness 的 oldRoot 覆寫。
+local function useSingleRoot()
+    _G.getModStorage = function(...)
+        assert(select("#", ...) == 0, "storage 必須由當前 Lua 來源決定，不可指定其他 MOD")
+        return {
+            reader = function(_, path) return getFileReader(path, false) end,
+            writer = function(_, path) return getFileWriter(path, true, false) end,
+            exists = function(_, path) return cacheFileExists(path) end,
+        }
+    end
+    _G.getMyDocumentFolder = function() return "/cache" end
+    _G.fileExists = function(path)
+        local current = path:match("^/cache/mod_storage/minidoracatminimapzonesfor42/(.+)$")
+        if not current then return false end
+        local ok, exists = pcall(cacheFileExists, current)
+        if ok and type(exists) == "boolean" then return exists end
+        return nil
+    end
+end
+
 local passCount, failed = 0, {}
 local function check(name, fn)
+    useSingleRoot()
     local ok, err = pcall(fn)
     _G.getModStorage, _G.getMyDocumentFolder, _G.fileExists = nil, nil, nil
     if ok then
@@ -2192,6 +2214,25 @@ check("RC4: 雙根空檔或位置未知時，範本與生成不能遮掉舊資�
     local disk = newGenHarness("", false, false, { oldRoot = {} })
     assert(MinidoracatZonesShared.ensureZonesTemplate())
     assert(MinidoracatZonesShared.validateZones(MinidoracatZonesJson.decode(disk.files[P_CANON])).count == 4)
+end)
+
+check("42.23: 舊 TXT 不是合法 JSON 時不搬、不補 marker，重開仍不動", function()
+    local disk = newGenHarness(nil, false, false, { noMarker = true, legacy = "not json {" })
+    for _ = 1, 2 do
+        MinidoracatZonesShared._migrateSessionResult = nil
+        assert(MinidoracatZonesShared.migrateLegacyZones() == false)
+        assert(not MinidoracatZonesShared.ensureZonesTemplate())
+    end
+    assert(#disk.writes == 0 and disk.files[P_LEGACY] == "not json {" and not disk.files[P_MARKER])
+end)
+
+check("42.23: 有內容但位置未知或與讀取結果不符時，生成不備份也不覆寫", function()
+    for _, case in ipairs({ { unknownRoot = true }, { missingRoot = true } }) do
+        local disk = newGenHarness(newZone, false, false, { oldRoot = {}, unknownRoot = case.unknownRoot })
+        if case.missingRoot then _G.fileExists = function() return false end end
+        assert(not MinidoracatZonesShared.generateTemplateForLanguage(nil).ok)
+        assert(#disk.writes == 0 and disk.files[P_CANON] == newZone)
+    end
 end)
 
 check("RC4: 雙根 TXT 或來源未知不得結案，排除空白遮蔽後能從舊檔遷移", function()

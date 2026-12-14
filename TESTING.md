@@ -24,13 +24,13 @@ boot 冒煙兩輪、500 zone 分包壓測、壞 JSON 三態）已在 US-009 通�
 **放置路徑**（真單機才讀本機；多人只讀伺服器。指定 `-cachedir` 時取代 `%USERPROFILE%\Zomboid`）：
 
 ```
-42.22.2    %USERPROFILE%\Zomboid\Lua\MinidoracatMiniMapZones\zones.json
-42.23 RC4  %USERPROFILE%\Zomboid\mod_storage\minidoracatminimapzonesfor42\MinidoracatMiniMapZones\zones.json
+現行（42.23+）  %USERPROFILE%\Zomboid\mod_storage\minidoracatminimapzonesfor42\MinidoracatMiniMapZones\zones.json
+舊位置（只回讀） %USERPROFILE%\Zomboid\Lua\MinidoracatMiniMapZones\zones.json
 ```
 
 > **首次啟動自動範本**：server 啟動或 SP 首次進世界時，若上述路徑無 zones.json，會自動產生一份含
 > 四個示範區域（West Point 警局／Rosewood 消防局／March Ridge 地堡／Riverside 多矩形 L 形）的範本，
-> 進遊戲即可看到，可直接修改。42.23 會先找新檔，找不到會讀舊檔而不搬移。
+> 進遊戲即可看到，可直接修改。會先找新檔，找不到會讀 42.22 以前的舊檔而不搬移。
 
 **sample `zones.json`**（Muldraugh 與 West Point 各一塊，含填色＋框線＋名稱）：
 

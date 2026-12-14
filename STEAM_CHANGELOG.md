@@ -1,20 +1,28 @@
-[h1]Minidoracat MiniMap Zones 42.22.2-0.7.0[/h1]
-[i]2026-11-11[/i]
+[h1]Minidoracat MiniMap Zones 42.23.0-0.7.1[/h1]
+[i]2026-12-14[/i]
 
 [b]English summary[/b]
 [list]
-[*] The custom zone limit is raised from 500 to 2000 visible zones per server.
-[*] The zone file must still stay under about 1 MB. A larger file is not loaded at all, so save it without indentation when you have many zones.
-[*] The more zones on screen at once, the more the map costs. Zooming all the way out with over a thousand zones visible lowers the frame rate noticeably.
-[*] Server and players must all update to this version. Restart the server after updating; the zone file needs no changes.
-[*] Checked against game Build 42.22.2.
+[*] Now requires Build 42.23.0 or later. Update the game first, then this mod.
+[*] On 42.23 the zone file moved to its own mod folder. If it is missing, the old 42.22 file is read but never moved.
+[*] Server admins: back up both locations and follow the guide. External tools must use the new path.
+[*] If the zone file can't be read for a moment, the map keeps the previous zones instead of going blank.
+[*] If you save a single zone instead of a list, reloading the file now reports the error and keeps the previous zones on the map in singleplayer and on servers.
+[*] If zone data is missing when you join a server, the game retries every 10 seconds until the list is complete, up to 12 requests in total.
+[*] Update the mod on the server and on each player's computer, then restart the server and rejoin.
+[*] The in-game mod list now shows a screenshot of the mod in action.
 [/list]
 
 [h3]🔄 變更[/h3]
 [list]
-[*] [b]自訂區域數量上限從 500 個提高到 2000 個[/b]：伺服器設定的顯示中區域超過 500 個時，第 501 個起原本不會出現在地圖上。現在最多顯示 2000 個，設成停用的區域照舊不計入。
-[*] [b]區域檔大小上限不變（約 1 MB）[/b]：區域很多時會先碰到這個上限，超過時整個區域檔不會載入，請存成不縮排的格式。每個區域最多 64 個矩形也不變。
-[*] [b]區域很多時的效能[/b]：同時在畫面裡的區域越多，地圖越吃效能。區域分散時，一般遊玩的縮放只畫畫面內的區域，影響很小；把地圖拉到最遠、上千個區域同時在畫面裡時，幀率會明顯下降。
-[*] [b]伺服器與玩家都要更新到這一版[/b]：伺服器更新後重啟生效，區域檔不用改。玩家的 MOD 版本和伺服器不同時，可能進不了伺服器，或進得去但地圖上看不到自訂區域；更新 MOD 後重新進伺服器即可。
-[*] 對應遊戲 Build 42.22.2：已確認區域讀寫、同步與指令在 42.22.2 下運作不受影響。
+[*] [b]對應遊戲 Build 42.23.0，本版起需要 42.23.0 以上[/b]：42.22 以前的遊戲無法啟用本版，請先升級遊戲再更新本 MOD。
+[*] [b]遊戲 42.23 的自訂區域改存到獨立資料夾[/b]：伺服器管理員與單機玩家請先備份，照指南核對新舊位置，外部工具也要一起改。多人玩家不用搬檔，更新後請重新開服。
+[*] 遊戲內 MOD 清單的海報換成實機畫面。
+[/list]
+
+[h3]🔧 修正[/h3]
+[list]
+[*] [b]區域檔暫時打不開時，地圖不再突然清空[/b]：會保留上次載入的區域。新位置的空白檔遮住舊檔時，會暫停生成範本，請先核對兩份資料。
+[*] [b]把單一區域誤當成整份清單時，地圖上的區域不再全消失[/b]：單機和伺服器重新讀檔時會提示清單格式錯誤，保留上一次成功載入的區域。原本格式正確的清單不用改。
+[*] [b]剛進伺服器時，地圖有時看不到自訂區域[/b]：現在資料沒收齊會每 10 秒自動重試，總共最多請求 12 次，收齊就停止。伺服器和玩家都要更新，請在伺服器重啟後重新進入。
 [/list]

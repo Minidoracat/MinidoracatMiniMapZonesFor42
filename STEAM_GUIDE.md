@@ -15,17 +15,17 @@ Zones 讓伺服器在小地圖與世界地圖上標出自訂區域（半透明�
 [/list]
 {{img:01-server-zones-demo-zh.jpg}}
 [olist]
-[*] [b]安裝[/b]：主 MOD [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url] 與本 MOD（遊戲版本跟隨主 MOD，目前需 Build 42.21.0 以上），啟動一次伺服器（單機就是開一次遊戲）。
+[*] [b]安裝[/b]：主 MOD [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url] 與本 MOD（需 Build 42.23.0 以上），啟動一次伺服器（單機就是開一次遊戲）。
 [*] [b]找到區域檔[/b]：多人看伺服器、單機看本機。以下從 Zomboid（或 -cachedir 指定目錄）算起。全新安裝會產生四個示範區域。
-42.22.2：[b]Lua/MinidoracatMiniMapZones/zones.json[/b]
-42.23 RC4：[b]mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json[/b]，不是主地圖的資料夾。
+[b]mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json[/b]，不是主地圖的資料夾。
+42.22 以前的舊位置 [b]Lua/MinidoracatMiniMapZones/zones.json[/b] 只在新位置缺檔時回讀。
 [*] [b]編輯[/b]：修改示範區域或新增自己的區域，存檔。
 [*] [b]生效[/b]：等自動更新（預設 60 秒），或由管理員在聊天輸入 [b]/reloadzones[/b] 立即生效，不需要重啟。
 [/olist]
 === 🧰 同步與重新載入
 [list]
 [*] [b]自動重讀[/b]：伺服器會定期重讀 zones.json，內容有變才廣播給所有玩家。
-[*] [b]新進玩家[/b]：進服就會收到目前的區域。
+[*] [b]新進玩家[/b]：進服時會向伺服器索取目前的區域。資料沒收齊時，遊戲每 10 秒自動重試，含第一次最多請求 12 次，收齊就停止。
 [*] [b]重讀間隔[/b]：沙盒選項「Minidoracat 地圖區域 → 區域資料輪詢間隔（秒）」，範圍 10–3600 秒，預設 60 秒。數字越小更新越快，但伺服器讀檔負擔越高。
 [/list]
 [h3]/reloadzones[/h3]
@@ -59,6 +59,8 @@ Zones 讓伺服器在小地圖與世界地圖上標出自訂區域（半透明�
 [/list]
 === ⚙️ zones.json 怎麼寫
 檔案是 JSON 格式、以 UTF-8 讀取，區域名稱可用任何語言。
+可以直接寫區域陣列，也可以像下方範例一樣，把陣列放在 zones 欄位。即使只有一個區域，也要放進陣列。要清空地圖上的自訂區域，請寫 [] 或 {"zones":[]}。
+單機和伺服器重新讀檔時，如果只寫一個區域物件、{}、{"zones":{}} 或 {"zones":null}，會提示格式錯誤，保留上次成功載入的區域。若陣列本身格式正確，則逐區檢查；所有項目都無效時，地圖上就沒有自訂區域。
 [h3]最小範例[/h3]
 [code]
 {
@@ -125,10 +127,10 @@ Zones 讓伺服器在小地圖與世界地圖上標出自訂區域（半透明�
 [list]
 [*] 不會，只是地圖標示。
 [/list]
-[h3]支援 Build 42.20.x 嗎？[/h3]
+[h3]支援 Build 42.22 以前的版本嗎？[/h3]
 [list]
-[*] 不支援。主 MOD 目前需要 Build 42.21.0 以上，本 MOD 跟著主 MOD。
-[*] 請更新遊戲到 42.21.0 以上。
+[*] 不支援。本 MOD 需要 Build 42.23.0 以上。
+[*] 請先更新遊戲到 42.23.0 以上，再更新本 MOD。
 [/list]
 [h3]以前用的 zones.txt 怎麼辦？[/h3]
 [list]

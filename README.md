@@ -7,18 +7,17 @@
 
 - **需要主 MOD**：`MinidoracatMiniMapFor42` **42.19.0-0.8.0 以上**（`require=` 確保
   存在與載入順序；版本過舊時本包版本守衛安靜降級，不 crash、不影響主 MOD 其餘功能）
-- **遊戲版本**：跟隨主 MOD（目前主 MOD 需 **Build 42.21.0 以上**）。本包自身的
-  `versionMin=42.20.1`（42.20.0 的 Lua 寫檔白名單不含 `.json`），但 `require=` 會連帶檢查
-  主 MOD 的 `versionMin`，實際下限以主 MOD 為準；單人／多人皆可用
+- **遊戲版本**：**Build 42.23.0 以上**（`versionMin=42.23.0`：讀寫改用 42.23 新增的
+  `getModStorage()`）。`require=` 另會連帶檢查主 MOD 的 `versionMin`；單人／多人皆可用
 
 ## 到哪裡編輯區域
 
 多人只改伺服器的檔案，單機改自己的。以下從遊戲資料夾（預設 `Zomboid`，有指定 `-cachedir` 就用該目錄）算起：
 
-- 42.22.2：`Lua/MinidoracatMiniMapZones/zones.json`
-- 42.23 RC4：`mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json`，不是主地圖的資料夾。
+- 現行（42.23 起）：`mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json`，不是主地圖的資料夾。
+- 舊位置（42.22 以前）：`Lua/MinidoracatMiniMapZones/zones.json`
 
-新版優先讀新位置，缺少該檔才回讀舊位置。**讀取不會搬檔**，生成範本和備份只寫入當前版本的位置。兩邊都有檔時，刪新檔可能讓舊區域重現。請寫 `{"zones":[]}` 清空。新檔空白又有舊檔時會停止自動生成與重載，請先比對兩份；讀不到、整檔解析失敗或超限時沿用上次成功載入的內容。
+優先讀新位置，缺少該檔才回讀舊位置。**讀取不會搬檔**，生成範本和備份只寫入當前版本的位置。兩邊都有檔時，刪新檔可能讓舊區域重現。請寫 `{"zones":[]}` 清空。新檔空白又有舊檔時會停止自動生成與重載，請先比對兩份；讀不到、整檔解析失敗或超限時沿用上次成功載入的內容。
 
 **升級或回復**：先停服並暫停外部工具，分別備份兩邊的整個區域資料夾（含遷移記號及歷次備份）。如果沒有 `migratedToJsonV2.txt`，先跨資料夾比對 `zones.txt` 和 `zones.json`；即使檔名不同也不要直接合併，放在一起會優先搬入 TXT。確認哪份生效後才複製缺少的檔案，有衝突先停下核對。逐檔比對無誤後，將舊副本移出遊戲會讀取的位置。回舊版前先保全新版期間的修改，再依同樣步驟反向處理。外部程式只讀寫選定的一份；重新啟動後核對名稱、矩形和實際地圖，重置工具先預覽目標與受保護範圍，確認相符才恢復排程。地圖標示本身不提供保護。
 
@@ -26,7 +25,8 @@
 
 - **伺服器自訂區域**：用上方的 `zones.json` 定義區域，
   外部程式可直接寫入（活動範圍工具、重置區標記工具等）；伺服器驗證後即時廣播全體，
-  輪詢間隔 sandbox 可調（`PollIntervalSeconds`，預設 60 秒）；新進玩家進服即同步全量
+  輪詢間隔 sandbox 可調（`PollIntervalSeconds`，預設 60 秒）。玩家進服時自動同步所有區域，
+  資料沒收齊就每 10 秒重試，含第一次最多請求 12 次，收齊即停止。
 - **檔名改回 `zones.json`（0.3.0）**：遊戲 42.20.0 曾把 `.json` 排除在 Lua 寫檔副檔名
   白名單之外（0.2.0 因此暫改 `zones.txt`），**42.20.1 已把 `.json` 加回**，故正典檔改回
   `zones.json`。0.2.0 的 `zones.txt` 首次啟動自動原樣搬入 `zones.json`（一次性，marker
@@ -54,6 +54,10 @@
 | ![伺服器自訂區域（小地圖示範）](docs/screenshots/server-zones-demo.png) | ![zones.json 範例](docs/screenshots/zones-json-example.png) |
 
 ## zones.json 格式
+
+直接寫區域陣列，或像下方範例把陣列放在 `zones` 欄位。只有一個區域也要放進陣列。
+要清空請用 `[]` 或 `{"zones":[]}`。重新讀檔時，單一區域物件、`{}`、`{"zones":{}}`、
+`{"zones":null}` 都會報錯，地圖保留上次載入的區域。合法陣列內的錯誤項目仍逐條跳過。
 
 ```json
 {

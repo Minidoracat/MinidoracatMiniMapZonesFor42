@@ -10,7 +10,7 @@
 -- 處理（US-006 定案），本檔在 SP 完全 dormant——輪詢與 OnClientCommand 皆 isServer() 閘。
 --
 -- 引擎 API 出處（AGENTS.md 鐵則：禁憑記憶寫 PZ API；行號為 42.20 反編譯）：
---   讀寫位置與三態判定由 shared 管理（42.22.2 Lua 根／42.23 本 MOD 獨立根）。
+--   讀寫位置與三態判定由 shared 管理（寫本 MOD 獨立根，缺檔回讀 42.22 以前的 Lua 根）。
 --   getFileSeparator() → WorkshopSubmitScreen.lua:41、LoadGameScreen.lua:338
 --   isServer() → server/Farming/SPlantGlobalObject.lua:51、server/XpSystem/XpUpdate.lua:168
 --   sendServerCommand(module,cmd,args) 廣播版 → server/BuildingObjects/ISEmptyGraves.lua:47

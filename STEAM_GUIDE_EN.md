@@ -15,17 +15,17 @@ Zones lets a server mark custom areas on the minimap and the world map (a transl
 [/list]
 {{img:01-server-zones-demo-en.jpg}}
 [olist]
-[*] [b]Install[/b]: the main mod [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url] and this mod (the game version follows the main mod: currently Build 42.21.0 or later), then start the server once (in singleplayer, just load a game).
+[*] [b]Install[/b]: the main mod [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url] and this mod (requires Build 42.23.0 or later), then start the server once (in singleplayer, just load a game).
 [*] [b]Find the file[/b] on the server (or your computer in singleplayer). Paths start at Zomboid or your custom -cachedir. A fresh install creates four demo zones.
-42.22.2: [b]Lua/MinidoracatMiniMapZones/zones.json[/b]
-42.23 RC4: [b]mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json[/b], separate from the main map mod.
+[b]mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json[/b], separate from the main map mod.
+The old location from 42.22 and earlier, [b]Lua/MinidoracatMiniMapZones/zones.json[/b], is only read when the new file is missing.
 [*] [b]Edit[/b]: change the demo zones or add your own, then save.
 [*] [b]Apply[/b]: wait for the automatic refresh (60 seconds by default), or have an admin type [b]/reloadzones[/b] in chat to apply it immediately — no restart needed.
 [/olist]
 === 🧰 Sync and reloading
 [list]
 [*] [b]Automatic re-read[/b]: the server re-reads zones.json on a timer and only broadcasts when the content changed.
-[*] [b]Players who join later[/b]: receive the current zones.
+[*] [b]Joining a server[/b]: the game requests the current zones when you join. If any data is missing, it retries every 10 seconds until it has the full list, up to 12 requests including the first.
 [*] [b]Interval[/b]: sandbox option "Minidoracat MiniMap Zones → Zone data poll interval (seconds)", 10–3600 seconds, 60 by default. Lower values update faster but add server file reads.
 [/list]
 [h3]/reloadzones[/h3]
@@ -59,6 +59,8 @@ Zones lets a server mark custom areas on the minimap and the world map (a transl
 [/list]
 === ⚙️ Writing zones.json
 The file is JSON, read as UTF-8, so zone names can be in any language.
+Use an array of zones on its own or put it in the zones field as shown below. Even a single zone goes inside an array. To clear all custom zones, use [] or {"zones":[]}.
+In singleplayer and on servers, reloading a single zone object, {}, {"zones":{}} or {"zones":null} reports an error and keeps the last successfully loaded zones. A valid array is checked one zone at a time. If every entry is invalid, no custom zones appear.
 [h3]Minimal example[/h3]
 [code]
 {
@@ -125,10 +127,10 @@ All in the main mod's unified settings window:
 [list]
 [*] No, they are map markers only.
 [/list]
-[h3]Is Build 42.20.x supported?[/h3]
+[h3]Are builds before 42.23 supported?[/h3]
 [list]
-[*] No. The main mod currently requires Build 42.21.0 or later, and this mod follows it.
-[*] Please update the game to 42.21.0 or later.
+[*] No. This mod requires Build 42.23.0 or later.
+[*] Update the game to 42.23.0 or later first, then update this mod.
 [/list]
 [h3]What about my old zones.txt?[/h3]
 [list]
