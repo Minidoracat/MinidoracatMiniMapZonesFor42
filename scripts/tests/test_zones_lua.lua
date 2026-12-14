@@ -2275,22 +2275,30 @@ check("42.23: TXT 或 JSON 單獨位置未知時，遷移不補 marker、不寫�
 end)
 
 check("42.23: 臨寫前位置變成未知，遷移與生成都不寫正典", function()
-    -- 遷移：第一次查 JSON 位置為缺檔，臨寫前重查變未知（內容仍相同）
-    local disk = newGenHarness(nil, false, false, {
-        oldRoot = { [P_LEGACY] = oldZone }, noMarker = true, unknownPaths = { [P_CANON] = 2 } })
-    assert(MinidoracatZonesShared.migrateLegacyZones() == false)
-    assert(#writesTo(disk, P_CANON) == 0 and not disk.files[P_MARKER])
+    -- 遷移：JSON 或 TXT 第一次查得到位置，臨寫前重查變未知（內容仍相同）；兩者分開測，
+    -- 否則 `or` 在 JSON 那項短路，拿掉 TXT 重查也不會紅。
+    local disk
+    for _, rel in ipairs({ P_CANON, P_LEGACY }) do
+        disk = newGenHarness(nil, false, false, {
+            oldRoot = { [P_LEGACY] = oldZone }, noMarker = true, unknownPaths = { [rel] = 2 } })
+        assert(MinidoracatZonesShared.migrateLegacyZones() == false, rel)
+        assert(#writesTo(disk, P_CANON) == 0 and not disk.files[P_MARKER], rel)
+        assert(disk.probes[rel] == 2, rel)  -- 真的走到臨寫前重查，不是在第一次檢查就退
+    end
     -- 生成：備份可先寫，臨寫前位置變未知就不得覆寫正典
     disk = newGenHarness(newZone, false, false, { oldRoot = {}, unknownPaths = { [P_CANON] = 2 } })
     local gen = MinidoracatZonesShared.generateTemplateForLanguage(nil)
     assert(not gen.ok and #writesTo(disk, P_CANON) == 0 and disk.files[P_CANON] == newZone)
+    assert(gen.backedUp and gen.bakName and disk.probes[P_CANON] == 2)
 end)
 
 check("42.23: 生成半寫後舊根已不在，不刪新根的檔（避免兩根都空）", function()
     local old = { [P_CANON] = oldZone }
     local disk = newGenHarness(nil, false, false, { oldRoot = old, canonCorrupt = true, dropOldCanonOnClose = true })
     assert(not MinidoracatZonesShared.generateTemplateForLanguage(nil).ok)
-    assert(disk.files[P_CANON] ~= nil and old[P_CANON] == nil)
+    -- 新根要留著非空的半寫前綴（輪詢保留快取），不能被一般清空分支改成空檔（會當空集套用）
+    assert(old[P_CANON] == nil and #writesTo(disk, P_CANON) == 1)
+    assert(disk.files[P_CANON] and disk.files[P_CANON] ~= "")
 end)
 
 check("static(storage-only): MOD Lua 不呼叫 42.22 舊讀寫 API", function()
@@ -2303,7 +2311,8 @@ check("static(storage-only): MOD Lua 不呼叫 42.22 舊讀寫 API", function()
             n = n + 1
             local code = line:gsub("%-%-.*$", "")
             for _, api in ipairs({ "getFileReader", "getFileWriter", "cacheFileExists" }) do
-                assert(not code:find(api .. "%s*%("), file .. ":" .. n .. " 呼叫了舊 API " .. api)
+                -- 不要求後接 `(`：`pcall(cacheFileExists, …)` 或區域別名也算回頭路
+                assert(not code:find("%f[%w_]" .. api .. "%f[^%w_]"), file .. ":" .. n .. " 用到舊 API " .. api)
             end
         end
     end

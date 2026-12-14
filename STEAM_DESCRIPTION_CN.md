@@ -8,7 +8,7 @@
 [h2]📦 需要安装[/h2]
 [list]
 [*] [b]必装[/b]：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url]（主 MOD）
-[*] [b]游戏版本[/b]：Build 42.23.0 以上
+[*] [b]游戏版本[/b]：跟随主 MOD
 [*] [b]中途加入／移除：[/b]都可以
 [*] [b]界面语言：[/b]繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻译有问题请反馈）
 [/list]

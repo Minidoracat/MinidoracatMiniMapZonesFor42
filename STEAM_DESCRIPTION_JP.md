@@ -8,7 +8,7 @@
 [h2]📦 必要なもの[/h2]
 [list]
 [*] [b]必須[/b]：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url]（本体 MOD）
-[*] [b]ゲームバージョン[/b]：Build 42.23.0 以降
+[*] [b]ゲームバージョン[/b]：本体 MOD に準じます
 [*] [b]途中追加・削除：[/b]どちらも可能
 [*] [b]対応言語：[/b]繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻訳の問題はお知らせください）
 [/list]

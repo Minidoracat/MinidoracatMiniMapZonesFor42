@@ -8,7 +8,7 @@ Shows server-defined zones such as event areas and reset zones on the minimap an
 [h2]📦 Requirements[/h2]
 [list]
 [*] [b]Required[/b]: [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url] (main mod)
-[*] [b]Game version[/b]: Build 42.23.0 or later
+[*] [b]Game version[/b]: same as the main mod
 [*] [b]Add/remove mid-save:[/b] safe either way
 [*] [b]Languages:[/b] 繁體中文, 简体中文, English, 日本語, 한국어, Русский, Español, Português, Türkçe, Français, Polski, Deutsch (please report any translation issues)
 [/list]
