@@ -59,6 +59,9 @@ local function check(name, fn)
     useSingleRoot()
     local ok, err = pcall(fn)
     _G.getModStorage, _G.getMyDocumentFolder, _G.fileExists = nil, nil, nil
+    -- 每案自備 stub：上一案留下的磁碟替身會讓下一案測到別人的檔案。
+    _G.getFileReader, _G.getFileWriter, _G.cacheFileExists = nil, nil, nil
+    if MinidoracatZonesShared then MinidoracatZonesShared._migrateSessionResult = nil end
     if ok then
         passCount = passCount + 1
         print("[PASS] " .. name)
@@ -435,9 +438,9 @@ local P_MARKER = "MinidoracatMiniMapZones/migratedToJsonV2.txt"
 local P_MARKER_V1 = "MinidoracatMiniMapZones/legacyMigratedV1.txt"  -- 0.2.0 寫的，本版刻意不讀
 local P_PREBAK = "MinidoracatMiniMapZones/zones.premigrate.bak.json"
 
--- 引擎等價：ZomboidFileSystem.getFileExtension 取最後一個點之後、且不做 lower-case →
--- 白名單**大小寫敏感**（.TXT/.JSON 實機會被拒），stub 不得 string.lower。
--- 42.20.1 起 json 回到白名單（LuaManager.java:1034）；裸 .bak 仍不在其中。
+-- 舊引擎（42.20.1～42.22）getFileWriter 白名單的模擬：取最後一個點之後、大小寫敏感，
+-- stub 不得 string.lower。42.23 的 ModStorage 改成黑名單，這裡留作本包命名規約的回歸鎖
+-- （只寫小寫 .json/.txt、備份用 .bak.json），不代表 42.23 引擎行為。
 local WRITE_WHITELIST = { ini = true, cfg = true, txt = true, log = true, json = true }
 local function extAllowed(path)
     local ext = tostring(path):match("%.(%a+)$")
@@ -538,6 +541,7 @@ local function newGenHarness(readerContent, bakFails, bakCorrupt, opts)
                     state.files[path] = "CORRUPTED-BAK-DIFFERENT-FROM-EXPECTED"
                 elseif state.opts.canonCorrupt and path == P_CANON and #table.concat(rec.parts, "") > 0 then
                     state.files[path] = rec.parts[1]:sub(1, 8)
+                    if state.opts.dropOldCanonOnClose then state.opts.oldRoot[P_CANON] = nil end
                 elseif state.opts.replaceOnClose and path == P_CANON and #rec.parts[1] > 0 then
                     state.files[path] = state.opts.replaceOnClose
                 else
@@ -567,9 +571,17 @@ local function newGenHarness(readerContent, bakFails, bakCorrupt, opts)
         _G.fileExists = function(path)
             if opts.unknownRoot then return nil end
             local current = path:match("^/cache/mod_storage/minidoracatminimapzonesfor42/(.+)$")
+            local rel = current or assert(path:match("^/cache/Lua/(.+)$"), path)
+            -- unknownPaths[rel]＝n：第 n 次 locations(rel) 起探測無回傳（n＝1 一開始就未知）；
+            -- 每次 locations 會各探新、舊根一次，以新根的完整路徑計次。
+            local n = opts.unknownPaths and opts.unknownPaths[rel]
+            if n then
+                state.probes = state.probes or {}
+                if current then state.probes[rel] = (state.probes[rel] or 0) + 1 end
+                if (state.probes[rel] or 0) >= n then return nil end
+            end
             if current then return state.files[current] ~= nil end
-            local old = assert(path:match("^/cache/Lua/(.+)$"), path)
-            return opts.oldRoot[old] ~= nil
+            return opts.oldRoot[rel] ~= nil
         end
         -- 退回舊 API 或誤用其他 MOD 的根不能讓測試假綠。
         _G.getFileReader, _G.getFileWriter, _G.cacheFileExists = nil, nil, nil
@@ -720,6 +732,7 @@ check("template(b): 檔已存在（含非空白內容）→不覆寫（getFileWr
     local writerCalls = 0
     local closed = false
     _G.getFileSeparator = function() return "/" end
+    _G.cacheFileExists = function() return true end  -- marker 與 zones.json 都在
     -- 新 probe「存在且有非空白內容」才算已存在 → stub 需回非空白內容（yield 一行有內容再 nil）
     _G.getFileReader = function()
         local lines, idx = { '{ "zones": [] }' }, 0
@@ -738,10 +751,13 @@ end)
 
 check("template(c): getFileWriter 回 nil→回 false 不拋", function()
     _G.getFileSeparator = function() return "/" end
+    _G.cacheFileExists = function(path) return path == P_MARKER end  -- 確定缺檔才會去開 writer
     _G.getFileReader = function() return nil end
-    _G.getFileWriter = function() return nil end
+    local writerCalls = 0
+    _G.getFileWriter = function() writerCalls = writerCalls + 1 return nil end
     local ret = MinidoracatZonesShared.ensureZonesTemplate()
     assert(ret == false, "getFileWriter nil 應回 false（不拋）")
+    assert(writerCalls == 1, "應實際嘗試開 writer 一次，得到 " .. writerCalls)
 end)
 
 -- Task 1：執行期檔案消失 → ensureZonesTemplateEmpty 重生「空範本」
@@ -762,6 +778,7 @@ end)
 
 check("template(empty-b): 檔已存在（含非空白內容）→ ensureZonesTemplateEmpty 不覆寫", function()
     _G.getFileSeparator = function() return "/" end
+    _G.cacheFileExists = function() return true end
     _G.getFileReader = function()
         local lines, idx = { '{ "zones": [] }' }, 0
         return { readLine = function() idx = idx + 1; return lines[idx] end, close = function() end }
@@ -777,10 +794,13 @@ end)
 
 check("template(empty-c): getFileWriter 回 nil → ensureZonesTemplateEmpty 回 false 不拋", function()
     _G.getFileSeparator = function() return "/" end
+    _G.cacheFileExists = function(path) return path == P_MARKER end
     _G.getFileReader = function() return nil end
-    _G.getFileWriter = function() return nil end
+    local writerCalls = 0
+    _G.getFileWriter = function() writerCalls = writerCalls + 1 return nil end
     assert(MinidoracatZonesShared.ensureZonesTemplateEmpty() == false,
         "getFileWriter nil 應回 false（不拋）")
+    assert(writerCalls == 1, "應實際嘗試開 writer 一次，得到 " .. writerCalls)
 end)
 
 -- Task 1：0-byte／全空白既有檔 → 新 probe 視同缺失 → 重寫範本（使用者實測踩到的空檔卡死）
@@ -790,6 +810,7 @@ check("template(blank-probe): 0-byte／全空白既有檔 → probe 視同缺失
     -- 外部工具（VS Code 分頁存空緩衝）弄成 0-byte／全空白：檔「存在但空白」。
     -- 舊 probe 只看存在→永不補寫→卡死；新 probe 需讀到非空白字元才算存在。
     local blankLines, idx = { "", "   ", "\t" }, 0  -- 0-byte 行＋全空白行混合
+    _G.cacheFileExists = function() return true end  -- 空白檔確實在新根
     -- landed＝已落地內容（nil＝仍是空白檔）。writeZonesTemplate 現在會寫後讀回驗證，
     -- 故 stub 必須模擬「寫入後讀得回來」，否則驗證永遠失敗。
     local landed = nil
@@ -1319,19 +1340,22 @@ check("migrate(d): legacy 超過 1MB → 遷移失敗、不寫 marker、不寫�
     assert(state.files[P_MARKER] == nil, "遷移失敗不應寫 marker（保留下次重試）")
 end)
 
-check("migrate(e): 白名單回歸鎖——每個寫檔路徑的副檔名都在白名單內、裸 .bak 仍被拒", function()
+check("migrate(e): 命名回歸鎖——每個寫檔路徑都是小寫 .json/.txt、裸 .bak 不用", function()
     _G.getTextOrNull = nil
-    local state = newGenHarness('{ "zones": [ { "name": "existing", "rects": [[1,2,3,4]] } ] }')
+    local existing = '{ "zones": [ { "name": "existing", "rects": [[1,2,3,4]] } ] }'
+    newGenHarness(existing)
     -- stub 模擬引擎：42.20.1+ 的 json 過關，裸 .bak 與大小寫不符者靜默回 nil
     assert(_G.getFileWriter(P_CANON, true, false) ~= nil, "42.20.1+ 的 .json 應可寫")
     assert(_G.getFileWriter("MinidoracatMiniMapZones/zones.20260101-120000.bak", true, false) == nil,
         "裸 .bak 應被白名單拒絕（getFileExtension 只看最後一個點之後）")
     assert(_G.getFileWriter("MinidoracatMiniMapZones/zones.JSON", true, false) == nil,
         "白名單大小寫敏感，.JSON 應被拒絕")
-    -- 生成流程（備份＋覆寫）走完，所有成功寫入的副檔名都必須在白名單內
+    -- 上面的探測會截斷 zones.json；生成另用一份乾淨的磁碟，才會真的走備份分支
+    local state = newGenHarness(existing)
     local gen = MinidoracatZonesShared.generateTemplateForLanguage(nil)
-    assert(gen.ok == true, "生成應成功（全部寫檔皆為白名單副檔名）")
-    assert(#state.writes >= 2, "應含 .bak.json 備份＋zones.json 覆寫")
+    assert(gen.ok == true and gen.backedUp == true, "生成應先備份再覆寫")
+    assert(#writesTo(state, "MinidoracatMiniMapZones/" .. gen.bakName) == 1 and gen.bakName:find("%.bak%.json$"),
+        "備份應寫成 .bak.json")
     for _, w in ipairs(state.writes) do
         assert(extAllowed(w.path), "寫檔副檔名應在白名單內，卻寫了 " .. w.path)
     end
@@ -2216,14 +2240,19 @@ check("RC4: 雙根空檔或位置未知時，範本與生成不能遮掉舊資�
     assert(MinidoracatZonesShared.validateZones(MinidoracatZonesJson.decode(disk.files[P_CANON])).count == 4)
 end)
 
-check("42.23: 舊 TXT 不是合法 JSON 時不搬、不補 marker，重開仍不動", function()
-    local disk = newGenHarness(nil, false, false, { noMarker = true, legacy = "not json {" })
-    for _ = 1, 2 do
-        MinidoracatZonesShared._migrateSessionResult = nil
-        assert(MinidoracatZonesShared.migrateLegacyZones() == false)
-        assert(not MinidoracatZonesShared.ensureZonesTemplate())
+check("42.23: 舊 TXT 不是合法 JSON 時不搬、不補 marker，重開仍不動（新根與舊根各一次）", function()
+    for _, inOld in ipairs({ false, true }) do
+        local old = inOld and { [P_LEGACY] = "not json {" } or nil
+        local disk = newGenHarness(nil, false, false, { oldRoot = old, noMarker = true,
+            legacy = not inOld and "not json {" or nil })
+        for _ = 1, 2 do
+            MinidoracatZonesShared._migrateSessionResult = nil
+            assert(MinidoracatZonesShared.migrateLegacyZones() == false)
+            assert(not MinidoracatZonesShared.ensureZonesTemplate())
+        end
+        assert(#disk.writes == 0 and not disk.files[P_MARKER])
+        assert((inOld and old[P_LEGACY] or disk.files[P_LEGACY]) == "not json {")
     end
-    assert(#disk.writes == 0 and disk.files[P_LEGACY] == "not json {" and not disk.files[P_MARKER])
 end)
 
 check("42.23: 有內容但位置未知或與讀取結果不符時，生成不備份也不覆寫", function()
@@ -2232,6 +2261,51 @@ check("42.23: 有內容但位置未知或與讀取結果不符時，生成不備
         if case.missingRoot then _G.fileExists = function() return false end end
         assert(not MinidoracatZonesShared.generateTemplateForLanguage(nil).ok)
         assert(#disk.writes == 0 and disk.files[P_CANON] == newZone)
+    end
+end)
+
+check("42.23: TXT 或 JSON 單獨位置未知時，遷移不補 marker、不寫檔", function()
+    -- 無 TXT 但 TXT 位置未知：不能當「沒有舊檔」結案
+    local disk = newGenHarness(nil, false, false, { oldRoot = {}, noMarker = true, unknownPaths = { [P_LEGACY] = 1 } })
+    assert(MinidoracatZonesShared.migrateLegacyZones() == false and #disk.writes == 0)
+    -- 舊根有 TXT，但 JSON 位置未知：不能把 TXT 搬進去
+    disk = newGenHarness(nil, false, false, {
+        oldRoot = { [P_LEGACY] = oldZone }, noMarker = true, unknownPaths = { [P_CANON] = 1 } })
+    assert(MinidoracatZonesShared.migrateLegacyZones() == false and #disk.writes == 0)
+end)
+
+check("42.23: 臨寫前位置變成未知，遷移與生成都不寫正典", function()
+    -- 遷移：第一次查 JSON 位置為缺檔，臨寫前重查變未知（內容仍相同）
+    local disk = newGenHarness(nil, false, false, {
+        oldRoot = { [P_LEGACY] = oldZone }, noMarker = true, unknownPaths = { [P_CANON] = 2 } })
+    assert(MinidoracatZonesShared.migrateLegacyZones() == false)
+    assert(#writesTo(disk, P_CANON) == 0 and not disk.files[P_MARKER])
+    -- 生成：備份可先寫，臨寫前位置變未知就不得覆寫正典
+    disk = newGenHarness(newZone, false, false, { oldRoot = {}, unknownPaths = { [P_CANON] = 2 } })
+    local gen = MinidoracatZonesShared.generateTemplateForLanguage(nil)
+    assert(not gen.ok and #writesTo(disk, P_CANON) == 0 and disk.files[P_CANON] == newZone)
+end)
+
+check("42.23: 生成半寫後舊根已不在，不刪新根的檔（避免兩根都空）", function()
+    local old = { [P_CANON] = oldZone }
+    local disk = newGenHarness(nil, false, false, { oldRoot = old, canonCorrupt = true, dropOldCanonOnClose = true })
+    assert(not MinidoracatZonesShared.generateTemplateForLanguage(nil).ok)
+    assert(disk.files[P_CANON] ~= nil and old[P_CANON] == nil)
+end)
+
+check("static(storage-only): MOD Lua 不呼叫 42.22 舊讀寫 API", function()
+    local files = { sharedDir .. "/MinidoracatZonesShared.lua", sharedDir .. "/MinidoracatZonesJson.lua",
+        serverDir .. "/MinidoracatMiniMapZonesServer.lua",
+        repoRoot .. "/MOD/MinidoracatMiniMapZonesFor42/Contents/mods/MinidoracatMiniMapZonesFor42/42/media/lua/client/MinidoracatMiniMapZonesClient.lua" }
+    for _, file in ipairs(files) do
+        local n = 0
+        for line in io.lines(file) do
+            n = n + 1
+            local code = line:gsub("%-%-.*$", "")
+            for _, api in ipairs({ "getFileReader", "getFileWriter", "cacheFileExists" }) do
+                assert(not code:find(api .. "%s*%("), file .. ":" .. n .. " 呼叫了舊 API " .. api)
+            end
+        end
     end
 end)
 

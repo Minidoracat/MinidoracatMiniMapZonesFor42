@@ -285,7 +285,7 @@ Events.OnServerStarted.Add(function()
         log("legacy migration raised: " .. tostring(mig))
     end
     -- 首次啟動：zones.json 不存在時寫一份含四個示範區域的範本（見 shared ensureZonesTemplate），
-    -- 讓伺服器一開就有東西可看／照著改；失敗（getFileWriter 不可用等）僅 log 一條照常暖讀
+    -- 讓伺服器一開就有東西可看／照著改；失敗（writer 不可用等）僅 log 一條照常暖讀
     if not MinidoracatZonesShared.ensureZonesTemplate() then
         log("zones.json template not created; check storage locations, migration and permissions; loading current state as-is")
     end

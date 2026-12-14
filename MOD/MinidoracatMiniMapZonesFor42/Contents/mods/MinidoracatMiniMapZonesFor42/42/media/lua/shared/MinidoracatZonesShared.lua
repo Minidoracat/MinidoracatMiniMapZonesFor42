@@ -35,7 +35,7 @@ MinidoracatZonesShared = MinidoracatZonesShared or {}
 -- 42.23.0 起讀寫改走 ModStorage（只擋 FORBIDDEN_EXTENSIONS 黑名單，ModStorage.java:28-52,207-214），
 -- json 與 .bak.json 照常可寫；versionMin=42.23.0（getModStorage 自 42.23 才有）。
 --
--- zones.txt 為 0.2.0 legacy——僅讀（ModStorage reader 不看副檔名）、
+-- zones.txt 為 0.2.0 legacy——僅讀（.txt 不在 ModStorage 黑名單）、
 -- 永不寫，首次啟動一次性遷移進 zones.json（見 migrateLegacyZones）。
 -- 外部程式 0.3.0 起請改寫 zones.json。
 -------------------------------------------------------------------------------
@@ -651,8 +651,8 @@ end
 -- 取翻譯字串；缺譯／未載入／例外時退回 .lua 內建純 ASCII 英文 fallback。
 -- 為何「runtime 翻譯字串」這條路可安全放中文/日文，而 .lua 字面值不行（根因，附反編譯證據行號）：
 --   · 翻譯 JSON 由引擎 Java 層以 UTF-8 明確載入（Translator.tryFillMapFromFile → Files.readString，
---     Translator.java:246-254），記憶體中為正確 UTF-16；經 getFileWriter 的 UTF-8 PrintWriter
---     （LuaManager.java:6663）寫出＝正確 UTF-8。故 getText 回傳的字串進範本安全。
+--     Translator.java:246-254），記憶體中為正確 UTF-16；經 ModStorage writer 的 UTF-8 PrintWriter
+--     （42.23.0 ModStorage.java:175-180 明指 UTF_8）寫出＝正確 UTF-8。故 getText 回傳的字串進範本安全。
 --   · 反觀 .lua 原始碼載入的 charset 非保證 UTF-8——RunLuaInternal 編譯前經
 --     IndieFileLoader.getStreamReader 取 reader（LuaManager.java:1342）；主路徑雖 UTF-8，但 catch
 --     fallback 以 new InputStreamReader(fisx) 無 charset 參數＝平台預設（zh-TW＝CP950）
@@ -686,9 +686,9 @@ end
 --   (1) probe 改「存在且有非空白內容」才算存在——外部工具（如 VS Code 分頁存空緩衝）可能
 --       把檔弄成 0-byte／全空白，舊 probe 只看「存在」→ 判定已存在、永不補寫 → 卡死空檔。
 --       改為 readLine 掃到第一個非空白字元才算「已存在」；全空白／0-byte → 視同不存在 → 重寫範本。
---   (2) 先組完整內容字串、再 getFileWriter——組字（tplText/tplJsonEscape/concat）任何失敗都
---       發生在建檔之前（由呼叫端 pcall 捕捉），杜絕「getFileWriter 建了空檔卻在後續組字失敗」的
---       永久空檔窗口。getFileWriter 之後只剩 write+close。
+--   (2) 先組完整內容字串、再開 writer——組字（tplText/tplJsonEscape/concat）任何失敗都
+--       發生在建檔之前（由呼叫端 pcall 捕捉），杜絕「writer 建了空檔卻在後續組字失敗」的
+--       永久空檔窗口。開 writer 之後只剩 write+close。
 -- _doc 的純 ASCII 英文 fallback（tplText 缺譯時用；與 EN/UI.json 的 TplDoc 逐字一致）。
 local DEMO_DOC_ASCII = "Zones are map display markers only -- they do not affect gameplay (this mod has no PVP/safe-zone mechanics). The zones above are demos; edit or delete them freely. Add \"enabled\": false to a zone to hide it without deleting (omitted means true). Coordinates are world square coordinates [x1,y1,x2,y2] (top-left to bottom-right). You can edit them in any language (the file is read as UTF-8). Changes take effect after the poll interval, or immediately when an admin runs /reloadzones -- no restart needed."
 
@@ -877,7 +877,7 @@ end
 --       hash 重比對。
 --   (3) 遷移失敗（false）時 server/SP 仍會照常讀取現有 zones.json，可能顯示到 42.19 時代
 --       的舊區域。刻意不擋：擋了會連「marker 寫失敗但內容其實已正確搬完」與
---       「getFileWriter 全壞但 zones.json 完全正常」的情況一起遮蔽，代價更大。
+--       「writer 全壞但 zones.json 完全正常」的情況一起遮蔽，代價更大。
 --       區域純屬地圖標示、不影響遊戲機制，且 console 有明確 FAILED log、下次啟動自動重試。
 
 local function migrateLegacyZonesBody()
@@ -974,7 +974,7 @@ local function migrateLegacyZonesBody()
     -- TOCTOU 收窄：讀 zones.json（上方）到真正取得 writer 之間，外部工具可能又寫了新內容；
     -- 直接 truncate 會把它銷毀，而備份裡只有更早的版本。臨寫前再讀一次比對，不同就中止
     -- （不寫 marker，下次啟動重新評估）。無法完全消除窗口（Lua 沒有原子開檔），但把它從
-    -- 「讀檔＋備份＋驗證」整段縮到「比對→getFileWriter」兩步之間。
+    -- 「讀檔＋備份＋驗證」整段縮到「比對→開 writer」兩步之間。
     if locations(jsonPath) ~= jsonRoot or locations(legacyPath) ~= txtRoot then return false end
     if storageFileExists(markerPath()) ~= false or readFileCappedStrict(jsonPath) ~= existing then return false end
 

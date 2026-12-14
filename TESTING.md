@@ -3,8 +3,8 @@
 本清單涵蓋自動化冒煙／dry-run 無法覆蓋的「進遊戲肉眼驗證」項目。自動化部分（雙 MOD 掛載、
 boot 冒煙兩輪、500 zone 分包壓測、壞 JSON 三態）已在 US-009 通過；以下請使用者實機逐項打勾。
 
-- 適用版本：主 MOD `MinidoracatMiniMapFor42` 42.19.0-0.8.0+ ＋ 本包 `MinidoracatMiniMapZonesFor42` 42.20.1-0.5.1
-  （遊戲版本跟隨主 MOD，目前需 Build **42.21.0** 以上；本包自身下限 42.20.1——42.20.0 的 Lua 寫檔副檔名白名單不含 `.json`）
+- 適用版本：主 MOD `MinidoracatMiniMapFor42` 42.19.0-0.8.0+ ＋ 本包 `MinidoracatMiniMapZonesFor42` 42.23.0-0.7.1
+  （遊戲需 Build **42.23.0** 以上：本包 `versionMin=42.23.0`，讀寫改用 42.23 新增的 MOD 專用存放位置）
 - 相依：本包 `require=MinidoracatMiniMapFor42`，載入順序主 MOD 在前
 - 座標系：世界 square 座標（x 向東、y 向南，左上為原點）
 
@@ -143,7 +143,7 @@ MOD 選項頁的語言下拉＋「生成區域範本」按鈕（伺服器上需 
 
 - [ ] 只有 `zones.txt`（有內容）、無 `zones.json`
       **預期**：`zones.json` 出現且內容與 `zones.txt` 逐行相同；`migratedToJsonV2.txt` 產生；
-      區域照 `zones.txt` 的內容顯示。`zones.txt` 保持原樣不被刪（Lua 無刪檔 API）。
+      區域照 `zones.txt` 的內容顯示。`zones.txt` 保持原樣不被刪（本包刻意不刪舊檔）。
 - [ ] 同一位置的 `zones.txt`（有內容）＋ `zones.json`（不同內容，模擬 42.19 舊副本）
       **預期**：`zones.json` 被 `zones.txt` 內容覆寫；覆寫前的舊內容原樣保留在
       `zones.premigrate.bak.json`。
