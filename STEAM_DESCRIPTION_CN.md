@@ -8,7 +8,7 @@
 [h2]📦 需要安装[/h2]
 [list]
 [*] [b]必装[/b]：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]MiniMap[/url]（主 MOD）
-[*] [b]游戏版本[/b]：跟随主 MOD（目前需 Build 42.21.0 以上）
+[*] [b]游戏版本[/b]：跟随主 MOD
 [*] [b]中途加入／移除：[/b]都可以
 [*] [b]界面语言：[/b]繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻译有问题请反馈）
 [/list]
@@ -25,17 +25,19 @@
 [h2]✨ 主要功能[/h2]
 [list]
 [*] [b]纯地图标示[/b]：只画在地图上，不含 PVP、安全区等游戏机制
-[*] [b]服务器验证与同步[/b]：改文件后自动更新，新加入的玩家也看得到
+[*] [b]自动同步[/b]：改文件后自动更新，进服时没收齐会自动重试
 [*] [b]两张地图都显示[/b]：一个区域可用多个矩形拼出不规则范围
 [*] [b]类别筛选[/b]：玩家可按类别勾选要显示哪些区域
 [*] [b]名称清楚[/b]：拉远也看得到区域名称，小区域会随缩放自动简化
 [*] [b]一键生成范本[/b]：设置窗口就能生成范本，覆盖前自动备份旧文件
-[*] [b]容错[/b]：格式错误的区域会被跳过，不影响其他区域
+[*] [b]列表检查[/b]：列表格式写错时，地图保留上次加载的区域
+[*] [b]逐区检查[/b]：列表内写错的区域会跳过，其他区域照常显示
 [/list]
 📖 [b]每项功能的详细说明、设置与常见问题：[/b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817849328]小地圖 - 伺服器自訂區域 MiniMap Zones MOD 完整說明：zones.json、同步與玩家設定[/url]（繁体中文）
 
 [h2]🔗 Minidoracat 全系列[/h2]
 其他作品都在[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全系列收藏[/url]，按需自选订阅。
+作者的服务器：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE 服务器 MOD 合集[/url]（台湾主机、纯 PVE）。
 
 [h2]💬 反馈与交流[/h2]
 [list]

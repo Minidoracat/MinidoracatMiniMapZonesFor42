@@ -23,7 +23,7 @@ Zones lets a server mark custom areas on the minimap and the world map (a transl
 === 🧰 Sync and reloading
 [list]
 [*] [b]Automatic re-read[/b]: the server re-reads zones.json on a timer and only broadcasts when the content changed.
-[*] [b]Players who join later[/b]: receive the current zones.
+[*] [b]Joining a server[/b]: the game requests the current zones when you join. If any data is missing, it retries every 10 seconds until it has the full list, up to 12 requests including the first.
 [*] [b]Interval[/b]: sandbox option "Minidoracat MiniMap Zones → Zone data poll interval (seconds)", 10–3600 seconds, 60 by default. Lower values update faster but add server file reads.
 [/list]
 [h3]/reloadzones[/h3]
@@ -56,6 +56,8 @@ Zones lets a server mark custom areas on the minimap and the world map (a transl
 [/list]
 === ⚙️ Writing zones.json
 The file is JSON, read as UTF-8, so zone names can be in any language.
+Use an array of zones on its own or put it in the zones field as shown below. Even a single zone goes inside an array. To clear all custom zones, use [] or {"zones":[]}.
+In singleplayer and on servers, reloading a single zone object, {}, {"zones":{}} or {"zones":null} reports an error and keeps the last successfully loaded zones. A valid array is checked one zone at a time. If every entry is invalid, no custom zones appear.
 [h3]Minimal example[/h3]
 [code]
 {

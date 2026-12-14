@@ -15,7 +15,8 @@
 
 - **伺服器自訂區域**：`Zomboid/Lua/MinidoracatMiniMapZones/zones.json` 定義區域，
   外部程式可直接寫入（活動範圍工具、重置區標記工具等）；伺服器驗證後即時廣播全體，
-  輪詢間隔 sandbox 可調（`PollIntervalSeconds`，預設 60 秒）；新進玩家進服即同步全量
+  輪詢間隔 sandbox 可調（`PollIntervalSeconds`，預設 60 秒）。玩家進服時自動同步所有區域，
+  資料沒收齊就每 10 秒重試，含第一次最多請求 12 次，收齊即停止。
 - **檔名改回 `zones.json`（0.3.0）**：遊戲 42.20.0 曾把 `.json` 排除在 Lua 寫檔副檔名
   白名單之外（0.2.0 因此暫改 `zones.txt`），**42.20.1 已把 `.json` 加回**，故正典檔改回
   `zones.json`。0.2.0 的 `zones.txt` 首次啟動自動原樣搬入 `zones.json`（一次性，marker
@@ -43,6 +44,10 @@
 | ![伺服器自訂區域（小地圖示範）](docs/screenshots/server-zones-demo.png) | ![zones.json 範例](docs/screenshots/zones-json-example.png) |
 
 ## zones.json 格式
+
+直接寫區域陣列，或像下方範例把陣列放在 `zones` 欄位。只有一個區域也要放進陣列。
+要清空請用 `[]` 或 `{"zones":[]}`。重新讀檔時，單一區域物件、`{}`、`{"zones":{}}`、
+`{"zones":null}` 都會報錯，地圖保留上次載入的區域。合法陣列內的錯誤項目仍逐條跳過。
 
 ```json
 {
