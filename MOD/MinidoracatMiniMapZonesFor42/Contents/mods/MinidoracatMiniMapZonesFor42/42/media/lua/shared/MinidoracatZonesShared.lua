@@ -421,6 +421,16 @@ local function validateOneZone(raw, index, limits, errors)
     return zone
 end
 
+local function isZoneArray(arr)
+    if type(arr) ~= "table" then return false end
+    if arr[1] ~= nil then return true end
+    local objectMT = MinidoracatZonesJson and MinidoracatZonesJson.objectMT
+    if objectMT and getmetatable(arr) == objectMT then return false end
+    -- 直接傳入的 Lua 空表仍是空陣列；Kahlua 沒有 next。
+    for _ in pairs(arr) do return false end
+    return true
+end
+
 -- 輸入收 { zones = {...} }（zones.json 常見外層）或直接陣列（json.decode 一個
 -- JSON 陣列時就是這形狀）。壞條目跳過並記錯，不使整檔失效。
 function MinidoracatZonesShared.validateZones(rawTable)
@@ -429,15 +439,12 @@ function MinidoracatZonesShared.validateZones(rawTable)
         return { zones = {}, count = 0, errors = { "validateZones: input is not a table" }, fatal = true }
     end
 
-    -- fatal：zones 鍵存在但非 table（如 {"zones":"oops"}）＝整檔壞掉，不可 fallback 掃外層當合法空集
-    -- （會靜默清空所有區域）。回 fatal，呼叫端保留前一份快取、不清空不廣播。
-    if rawTable.zones ~= nil and type(rawTable.zones) ~= "table" then
-        return { zones = {}, count = 0, errors = { "zones field must be an array" }, fatal = true }
-    end
-
-    local arr = rawTable
-    if type(rawTable.zones) == "table" then
-        arr = rawTable.zones
+    local arr = rawTable.zones
+    if arr == nil then arr = rawTable end
+    if not isZoneArray(arr) then
+        local msg = arr == rawTable and "expected an array or an object with a zones array"
+            or "zones field must be an array"
+        return { zones = {}, count = 0, errors = { msg }, fatal = true }
     end
 
     local limits = MinidoracatZonesShared.LIMITS
