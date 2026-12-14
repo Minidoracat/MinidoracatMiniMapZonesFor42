@@ -46,10 +46,7 @@ local pendingBatches = {}  -- { [bid] = { tot=, ts=, received=, total=, chunks={
 local lastAppliedBid = 0   -- D1：已套用的最高 bid；拒絕 <= 此值的舊/重放 bid（無序封包防倒退）
 local chatHookInstalled = false
 
--- 修正4：MP 下未集滿批次逾時（STALE_MS）丟棄後，補發一次 requestZones 重新索取全量。集不滿的來源：
--- 進場時只收到廣播的後半段、連線異常（server 送出第一包的批次都會整批送完，見 server
--- enqueueFullSync）。廣播只在 hash 變化時發，不補要就停在舊區域。本地冷卻避免 STALE 連環觸發
--- 洗版請求；server 端另有 3s per-player 冷卻不變。
+-- 進場重試結束後，殘包逾時才另行補要；否則若檔案沒再變化，玩家會一直停在舊區域。
 local STALE_REREQUEST_COOLDOWN_MS = 10000
 local lastStaleRequestMs = 0
 
@@ -61,15 +58,13 @@ local lastStaleRequestMs = 0
 -- ＝整場空區域。正式服實證：server log「loaded 186 zone(s)」正常、client 端零
 -- zoneData；生成範本／/reloadzones 當場看得到（走 server 主動廣播、不依賴本請求），
 -- 重登即消失（走本請求）。修法沿主 MOD SteamIdReport 先例（同款 OnGameStart no-op
--- 坑，含反編譯考證）：OnTick 等 getOnlineID() ~= -1（連線已指派）才送、
--- REQ_RETRY_MS 節流重送，收到任一 zoneData 包即停（通路證實；分包不齊由既有
--- stale 補發兜底），用盡 REQ_MAX_TRIES 放棄並 log（server 未裝本包時不無限重送）。
+-- 坑，含反編譯考證）：OnTick 等 getOnlineID() ~= -1（連線已指派）才送。
+-- 只收到廣播尾包時仍要重送。lastAppliedBid 只在整批套用（含空集）後才大於 0。
 local REQ_WAIT_MS = 1000    -- 未就緒時的檢查間隔（別每 tick 都探）
 local REQ_RETRY_MS = 10000  -- 已送出後的重試間隔（> server 端 3s per-player 冷卻）
 local REQ_MAX_TRIES = 12    -- 送出上限（約 2 分鐘）
 local mpReqTries = 0
 local mpReqNextMs = 0
-local mpReqSatisfied = false
 local mpReqGaveUp = false
 
 -- SP fallback 狀態（US-006 定案：真 SP 下 server round-trip 不可能成立，見下方
@@ -119,7 +114,7 @@ end
 -- 接收：zoneData（分包重組）＋ reloadResult
 -- 分包協定（研究 §5）：args={bid,seq,tot,count,zones={wire...}}；ClientCommand RELIABLE
 -- 但無序 → 按 bid 緩存 seq，集滿 tot 才「原子替換」serverZones，並丟棄 bid ≤ 本批的未完成批次（較新的留著繼續收）。
--- count＝本包 zone 數（Kahlua 無 nil 洞、勿依賴 #；仍以 nil-guard 兜住 count 與實陣列不一致）。
+-- count＝本包 zone 數。缺項或解包失敗不能當作已收齊，更不能誤套空集。
 --------------------------------------------------------------------------------
 local function handleZoneData(args)
     local bid, seq, tot = args.bid, args.seq, args.tot
@@ -130,56 +125,37 @@ local function handleZoneData(args)
     -- tot 整數且合理上限；seq 整數且落在 1..tot（擋 seq=99/tot=1 套空集）
     if tot ~= math.floor(tot) or tot < 1 or tot > MAX_BATCH_PACKETS then return end
     if seq ~= math.floor(seq) or seq < 1 or seq > tot then return end
-    -- 修正5：header 驗證通過的 zoneData（含下方被拒的舊 bid 重放——結構合法即證明
-    -- 通路）＝停止進場重送；malformed 包不算——server 版本不匹配／惡意 server 送
-    -- 壞包時不得 silence 重試（codex review）。分包不齊由既有 STALE 重請求兜底。
-    -- stale 拒絕路徑設 satisfied 安全的不變式：lastAppliedBid > 0 ⟹ 本 session 已
-    -- 成功套用過一次全量（lastAppliedBid 僅於集滿套用時寫入、OnGameStart 歸零）⟹
-    -- serverZones 已有資料、重試目的已達成——「stale 拒絕且尚無全量」組合不可達；
-    -- 若日後改動 D3 歸零或 lastAppliedBid 寫入時機，須重新評估此行位置
-    mpReqSatisfied = true
-    -- 拒絕已套用的舊/重放 bid（無序封包時舊 bid 不得覆蓋新全量）
-    if bid <= lastAppliedBid then return end
+    if bid <= lastAppliedBid or bid ~= math.floor(bid) or bid == 1 / 0 then return end
 
     local batch = pendingBatches[bid]
+    if batch and (tot ~= batch.tot or batch.chunks[seq]) then return end
+
+    local n, wireList = args.count, args.zones
+    local maxZones = MinidoracatZonesShared.LIMITS.maxZones
+    if type(n) ~= "number" or n ~= math.floor(n) or n < 0 or n > maxZones then return end
+    if type(wireList) ~= "table" or (n == 0 and tot ~= 1) or wireList[n + 1] ~= nil then return end
+    local chunk = {}
+    for i = 1, n do
+        local w = wireList[i]
+        if type(w) ~= "table" then return end
+        local ok, zone = pcall(MinidoracatZonesShared.unpackZone, w)
+        if not ok or type(zone.name) ~= "string" or zone.name == "" or not zone.rects[1] then return end
+        chunk[i] = zone
+    end
+    -- 壞包的 count 不能作廢已收的半批；只有驗過的整包才納入總量。
+    if batch and batch.total + n > maxZones then
+        pendingBatches[bid] = nil
+        return
+    end
     if not batch then
         batch = { tot = tot, ts = getTimestampMs(), received = 0, total = 0, chunks = {} }
         pendingBatches[bid] = batch
     end
+    batch.chunks[seq] = chunk
+    batch.received = batch.received + 1
+    batch.total = batch.total + n
 
-    if not batch.chunks[seq] then
-        -- 本包就地 unpack，存正規化 zone 陣列（免集滿時再解一輪）。
-        -- D5：count 僅作迭代上界，實際以逐項到齊為準；壞 wire 用 pcall 兜住不 crash（rc="bad"）。
-        local wireList = args.zones
-        if type(wireList) ~= "table" then wireList = {} end
-        local n = args.count
-        if type(n) ~= "number" or n ~= math.floor(n) or n < 0 then
-            n = #wireList
-        end
-        local maxZones = MinidoracatZonesShared.LIMITS.maxZones
-        if n > maxZones then n = maxZones end
-        local chunk = {}
-        for i = 1, n do
-            local w = wireList[i]
-            if type(w) == "table" then
-                local ok, zone = pcall(MinidoracatZonesShared.unpackZone, w)
-                if ok and type(zone) == "table" then
-                    chunk[#chunk + 1] = zone
-                end
-            end
-        end
-        -- 單批 zone 總數上限：超限整批作廢（不套半套；防惡意 tot×count 撐爆）
-        if batch.total + #chunk > maxZones then
-            pendingBatches[bid] = nil
-            return
-        end
-        batch.chunks[seq] = chunk
-        batch.received = batch.received + 1
-        batch.total = batch.total + #chunk
-    end
-
-    -- 集滿判定用實際到齊的 seq 數（batch.received），非信任任何單一 count 欄位（D5）
-    if batch.received >= batch.tot then
+    if batch.received == batch.tot then
         -- 集滿：依 seq 1..tot 串接 → 原子替換 serverZones
         local newZones = {}
         for s = 1, batch.tot do
@@ -293,8 +269,7 @@ local function spPollNow(force)
             return { ok = false, count = #serverZones, errors = { tostring(decoded) } }
         end
         local result = MinidoracatZonesShared.validateZones(decoded)
-        -- fatal（整檔壞：頂層非 table／zones 非陣列）→ 保留前一份快取，不清空。hash 已於上方記錄，
-        -- 同壞檔下輪不再重 log（force 重讀時仍走此判斷、同樣保留快取）。
+        -- 找不到合法的區域陣列時保留快取；已記錄 hash，同壞檔下輪不再重複記錄。
         if result.fatal then
             log("zones.json invalid (SP fallback, " .. tostring(result.errors[1]) .. "), keeping previous cache")
             return { ok = false, count = #serverZones, errors = result.errors }
@@ -442,9 +417,9 @@ end)
 -- SP fallback 的 <60s 輪詢秒級計時掛在 OnTick（同 server 檔 onTick 的
 -- pollIntervalSeconds<60 分支做法）。MP 下 SP 分支每幀 O(1) 早退。
 Events.OnTick.Add(function()
-    -- 修正5：MP 進場請求重送迴圈（satisfied/gaveUp 後每幀一個布林早退）。
+    -- MP 進場請求重送迴圈。
     -- getOnlineID 以 pcall 防禦（先例 SteamIdReport.lua:94——方法缺席/例外＝未就緒）
-    if not spFallbackActive and not mpReqSatisfied and not mpReqGaveUp then
+    if not spFallbackActive and lastAppliedBid == 0 and not mpReqGaveUp then
         local now = getTimestampMs()
         if now >= mpReqNextMs then
             local player = getPlayer()
@@ -456,8 +431,7 @@ Events.OnTick.Add(function()
             if onlineId and onlineId ~= -1 then
                 if mpReqTries >= REQ_MAX_TRIES then
                     mpReqGaveUp = true
-                    log("requestZones got no reply after " .. mpReqTries
-                        .. " tries (server missing this addon or older version?)")
+                    log("requestZones: no complete batch after " .. mpReqTries .. " tries")
                 else
                     mpReqTries = mpReqTries + 1
                     mpReqNextMs = now + REQ_RETRY_MS
@@ -494,8 +468,9 @@ Events.EveryOneMinute.Add(function()
             pendingBatches[expired[i]] = nil
         end
         -- 修正4：MP 下整批逾時 → 補發 requestZones 重新索取全量（帶本地冷卻，避免連環洗版）。
-        -- SP fallback 直接本地讀檔、無 server round-trip，不需重請求。
-        if not spFallbackActive and (now - lastStaleRequestMs) >= STALE_REREQUEST_COOLDOWN_MS then
+        -- 進場重試還在跑時，清掉殘包即可，不在同一輪重複索取。
+        if not spFallbackActive and (lastAppliedBid > 0 or mpReqGaveUp)
+            and (now - lastStaleRequestMs) >= STALE_REREQUEST_COOLDOWN_MS then
             local player = getPlayer()
             if player then
                 lastStaleRequestMs = now
@@ -508,14 +483,12 @@ end)
 Events.OnGameStart.Add(function()
     -- D3：跨世界/切伺服器重置——serverZones、未完成批次、變化偵測基準、lastAppliedBid 全在
     -- module scope，不清會殘留前一世界 zones 或讓新伺服器的低 bid 被 lastAppliedBid 拒收。
-    -- 修正5 的 mpReq* 一併歸零：client Lua 回主選單再進伺服器不重載（同 process 重登），
-    -- satisfied 殘留 true 會讓重試迴圈永不啟動＝重現「重登後整場空白」（review 抓出）
     serverZones = {}
     pendingBatches = {}
     lastAppliedBid = 0
     mpReqTries = 0
     mpReqNextMs = 0
-    mpReqSatisfied = false
+    lastStaleRequestMs = 0
     mpReqGaveUp = false
     spLastLen = nil
     spLastHash = nil

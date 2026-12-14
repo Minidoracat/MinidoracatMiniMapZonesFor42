@@ -44,6 +44,9 @@ MinidoracatZonesJson = MinidoracatZonesJson or {}
 -- （只 array 用 sentinel）。validateZones 會把 sentinel 條目當非法（帶 name 缺失）跳過。
 MinidoracatZonesJson.null = MinidoracatZonesJson.null or {}
 
+-- 保留外層容器的 JSON 型別：{} 與 []（以及欄位全為 null 的物件）解碼後都可能沒有鍵。
+MinidoracatZonesJson.objectMT = MinidoracatZonesJson.objectMT or {}
+
 -- JSON 巢狀深度上限：parse_array/parse_object 互遞迴，深度爆炸會丟 StackOverflowError，
 -- Kahlua pcall 攔不到 Error（只攔 LuaError）→ 可逃逸 decode 的 pcall（B7）。
 local MAX_JSON_DEPTH = 64
@@ -235,6 +238,7 @@ local function parse_object(str, i, depth)
     decode_error(str, i, "exceeds max nesting depth " .. MAX_JSON_DEPTH)
   end
   local res = {}
+  if depth <= 2 then setmetatable(res, MinidoracatZonesJson.objectMT) end
   i = i + 1
   while 1 do
     local key, val

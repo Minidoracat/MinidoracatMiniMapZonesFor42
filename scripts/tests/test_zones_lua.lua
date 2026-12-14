@@ -1875,26 +1875,46 @@ check("server(gen): admin＋zones.json 空→寫 zones.json＋pollNow 廣播、p
     assert(broadcast, "寫 zones.json 應觸發 pollNow 全體廣播（zoneData）")
 end)
 
--- fix1：zones 欄位非陣列（fatal）→ 保留舊快取、不清空不廣播
-check("server(fix1): zones 非陣列（fatal）→ 保留舊快取、不清空不廣播", function()
+local zoneObject = '{"name":"Z","rects":[[0,0,1,1]]}'
+local invalidLists = {
+    '{"zones":"x"}', '{"zones":false}', '{"zones":null}', '{}', '{"zones":{}}',
+    '{"zones":{"name":null}}', '{"zones":' .. zoneObject .. '}', zoneObject,
+}
+
+check("validator: Lua 物件不是陣列，直接傳入的空陣列仍可清空", function()
+    local validate = MinidoracatZonesShared.validateZones
+    assert(validate(goodZone()).fatal and validate({zones = goodZone()}).fatal)
+    assert(not validate({}).fatal and not validate({zones = {}}).fatal)
+end)
+
+check("server: 錯誤外層保留快取且不廣播，明確空陣列可清空，再載入可恢復", function()
     local state = newServerHarness()
-    state.fileContent = '[{"name":"Z1","rects":[[0,0,10,10]]}]'
+    state.fileContent = '[' .. zoneObject .. ']'
     state.handlers.onServerStarted()
-    for _ = 1, 5 do state.handlers.onTick() end  -- 沖掉暖啟動廣播
-    -- 換成 zones 非陣列的壞檔（合法 JSON 但整檔壞：{"zones":"x"}）
-    state.fileContent = '{"zones":"x"}'
-    state.sent = {}
+    state.handlers.onTick()
     local player = { getRole = function() return { hasCapability = function() return true end } end }
-    state.handlers.onClientCommand("MinidoracatMiniMapZones", "reloadZones", player, {})
-    for _ = 1, 5 do state.handlers.onTick() end
-    local reloadResult, broadcast = nil, false
-    for _, call in ipairs(state.sent) do
-        if call[3] == "reloadResult" then reloadResult = call[4] end
-        if call[2] == "zoneData" then broadcast = true end
+    local function reload(raw, ok, count)
+        state.fileContent = raw
+        state.sent = {}
+        state.handlers.onClientCommand("MinidoracatMiniMapZones", "reloadZones", player, {})
+        state.handlers.onTick()
+        local result, broadcasts = nil, 0
+        for _, call in ipairs(state.sent) do
+            if call[3] == "reloadResult" then result = call[4] end
+            if call[2] == "zoneData" then
+                broadcasts = broadcasts + 1
+                assert(call[3].count == count, raw)
+            end
+        end
+        assert(result and result.ok == ok and result.count == count, raw)
+        assert(ok or (#result.errors > 0 and result.errors[1]:find("array")), raw)
+        assert(broadcasts == (ok and 1 or 0), raw)
     end
-    assert(reloadResult and reloadResult.ok == false, "fatal 應回 ok=false")
-    assert(reloadResult.count == 1, "快取應保留原本 1 筆，得到 " .. tostring(reloadResult.count))
-    assert(not broadcast, "fatal 不應廣播 zoneData（不清空既有 client）")
+    for _, raw in ipairs(invalidLists) do reload(raw, false, 1) end
+    for _, raw in ipairs({'[]', '{"zones":[]}'}) do
+        reload(raw, true, 0)
+        reload('{"zones":[' .. zoneObject .. ']}', true, 1)
+    end
 end)
 
 check("server: zones.json 超過檔案上限 → 保留舊快取、不清空不廣播", function()
@@ -2388,6 +2408,25 @@ check("server: reader 暫時失敗不廣播空集；缺檔重生前外部補回�
     assert(MinidoracatZonesShared.unpackZone(packet.zones[1]).rects[1].x1 == 1000)
 end)
 
+check("SP: 錯誤外層不換快取，明確空陣列清空，正常檔可恢復", function()
+    local io = newGenHarness('[' .. zoneObject .. ']')
+    local state = newClientHarness({isSP = true})
+    state.handlers.onGameStart()
+    local initial = state.providerFn()
+    assert(#initial == 1 and initial[1].name == "Z")
+    local function poll(raw)
+        io.files[P_CANON] = raw
+        state.nowMs = state.nowMs + 61000
+        state.handlers.onTick()
+        return state.providerFn()
+    end
+    for _, raw in ipairs(invalidLists) do assert(poll(raw) == initial, raw) end
+    for _, raw in ipairs({'[]', '{"zones":[]}'}) do
+        assert(#poll(raw) == 0, raw)
+        assert(poll('{"zones":[' .. zoneObject .. ']}')[1].name == "Z")
+    end
+end)
+
 check("client(fix2): 完整 zone API（provider＋action＋zoneApiVersion>=1）→ 註冊 provider＋action", function()
     local state = newClientHarness()
     assert(state.providerRegistered, "完整 API 應註冊 provider")
@@ -2421,14 +2460,93 @@ check("client: zoneApiVersion 非數字（缺欄位/型別錯）→ 守衛降級
     assert(state.handlers.onGameStart == nil, "降級應早退")
 end)
 
+local function packet(state, bid, seq, tot, name)
+    local zone = MinidoracatZonesShared.validateZones({ { name = name, rects = { { 0, 0, 1, 1 } } } }).zones[1]
+    state.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
+        { bid = bid, seq = seq, tot = tot, count = 1, zones = { MinidoracatZonesShared.packZone(zone) } })
+end
+
+check("client: 進場只收到廣播尾包仍重試；亂序收齊才套用，重複與舊批不倒退", function()
+    local s = newClientHarness()
+    s.handlers.onGameStart()
+    s.player.getOnlineID = function() return 7 end
+    packet(s, 1, 2, 2, "tail")
+    local function tick(ms, sent)
+        s.nowMs = ms
+        s.handlers.onTick()
+        assert(#s.sent == sent, "requestZones at " .. ms .. ": " .. #s.sent)
+    end
+    tick(1000, 1)
+    assert(s.sent[1][3] == "requestZones")
+    packet(s, 2, 2, 2, "second")
+    packet(s, 2, 2, 2, "duplicate")
+    tick(10999, 1)
+    tick(11000, 2)
+    assert(#s.providerFn() == 0)
+    packet(s, 2, 1, 2, "first")
+    local applied = s.providerFn()
+    assert(#applied == 2 and applied[1].name == "first" and applied[2].name == "second")
+    packet(s, 1, 1, 1, "old")
+    packet(s, 2, 1, 1, "replay")
+    tick(21000, 2)
+    tick(71000, 2)
+    s.handlers.everyMinute()
+    assert(s.providerFn() == applied and #s.sent == 2)
+end)
+
+check("client: 假空集、缺項、解包失敗與矛盾的總包數都不能結束進場重試", function()
+    local s = newClientHarness()
+    s.handlers.onGameStart()
+    s.player.getOnlineID = function() return 7 end
+    local before = s.providerFn()
+    local function receive(count, zones)
+        s.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
+            { bid = 3, seq = 1, tot = 1, count = count, zones = zones })
+        assert(s.providerFn() == before)
+    end
+    receive(0, nil)
+    receive(nil, {})
+    receive(1, {})
+    receive(0, {{}})
+    receive(1, {{}})
+    receive(1, {{[MinidoracatZonesShared.FIELD.rects] = "bad"}})
+    receive(MinidoracatZonesShared.LIMITS.maxZones + 1, {})
+    packet(s, 1 / 0, 1, 1, "bad")
+    packet(s, 0.5, 1, 1, "bad")
+    packet(s, 3, 2, 2, "end")
+    packet(s, 3, 1, 1, "inconsistent")
+    s.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
+        { bid = 3, seq = 1, tot = 2, count = 0, zones = {} })
+    s.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
+        { bid = 3, seq = 1, tot = 2, count = MinidoracatZonesShared.LIMITS.maxZones + 1 })
+    s.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
+        { bid = 3, seq = 1, tot = 2, count = MinidoracatZonesShared.LIMITS.maxZones, zones = {} })
+    s.handlers.onTick()
+    assert(s.providerFn() == before and #s.sent == 1)
+    packet(s, 3, 1, 2, "start")
+    assert(#s.providerFn() == 2 and s.providerFn()[1].name == "start")
+end)
+
+check("client: 首批未齊時逾時清理不與進場重試重複索取", function()
+    local s = newClientHarness()
+    s.handlers.onGameStart()
+    s.player.getOnlineID = function() return 7 end
+    packet(s, 1, 2, 2, "tail")
+    s.handlers.onTick()
+    assert(#s.sent == 1)
+    s.nowMs = 61000
+    s.handlers.everyMinute()
+    s.handlers.onTick()
+    assert(#s.sent == 2)
+end)
+
 check("client(fix4): MP 逾時批次丟棄後補發 requestZones，冷卻窗內不重發", function()
     local state = newClientHarness()  -- MP
     state.nowMs = 0
     state.handlers.onGameStart()  -- 修正5 起 MP 分支不直接送（進場請求交 OnTick 重送迴圈）
     state.sent = {}
-    -- 批次1：tot=2 只送 seq=1 → pendingBatches 留一筆未集滿，ts=0
-    state.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
-        { bid = 5, seq = 1, tot = 2, count = 0, zones = {} })
+    packet(state, 4, 1, 1, "initial")
+    packet(state, 5, 1, 2, "partial")
     state.nowMs = 100000  -- > STALE_MS(60000)
     state.handlers.everyMinute()  -- 逾時丟棄 + 補發（lastStaleRequestMs 0→100000）
     local req1 = 0
@@ -2438,8 +2556,7 @@ check("client(fix4): MP 逾時批次丟棄後補發 requestZones，冷卻窗內�
     assert(req1 == 1, "逾時丟棄後應補發一次 requestZones，得到 " .. req1)
     -- 冷卻：批次2 回溯 ts=40000，於上次補發後僅 5s（<10s 冷卻）觸發逾時 → 不應重發
     state.nowMs = 40000
-    state.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
-        { bid = 6, seq = 1, tot = 2, count = 0, zones = {} })
+    packet(state, 6, 1, 2, "partial")
     state.sent = {}
     state.nowMs = 105000  -- 批次2 逾時(65s)，但距上次補發僅 5s < 冷卻 10s
     state.handlers.everyMinute()
@@ -2450,12 +2567,11 @@ check("client(fix4): MP 逾時批次丟棄後補發 requestZones，冷卻窗內�
     assert(req2 == 0, "冷卻窗內(<10s)不應重發 requestZones，得到 " .. req2)
 end)
 
-check("client(fix5): MP 進場請求等 onlineID 就緒＋節流重送，收到 zoneData 即停", function()
+check("client(fix5): MP 進場請求等 onlineID 就緒＋節流重送，套用完整空集即停", function()
     local state = newClientHarness()  -- MP
     state.nowMs = 0
     state.handlers.onGameStart()
-    -- malformed zoneData（缺 bid/seq/tot）不得停掉重試（codex review：壞包 silence
-    -- 重試＝永久空白）——header 驗證通過的包才算通路證實
+    -- 缺 bid/seq/tot 不算完成。
     state.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData", { junk = true })
     assert(#state.sent == 0, "OnGameStart 不應直接送 requestZones（連線未就緒窗口），得 " .. #state.sent)
     -- 未就緒（player 無 getOnlineID 方法 → pcall 失敗＝未就緒）：不送
@@ -2480,9 +2596,10 @@ check("client(fix5): MP 進場請求等 onlineID 就緒＋節流重送，收到 
     state.nowMs = 15000
     state.handlers.onTick()
     assert(#state.sent == 2, "超過重試間隔應重送，得 " .. #state.sent)
-    -- 收到任一 zoneData 包（未集滿也算通路證實）→ 停止重送
+    local before = state.providerFn()
     state.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
-        { bid = 1, seq = 1, tot = 2, count = 0, zones = {} })
+        { bid = 1, seq = 1, tot = 1, count = 0, zones = {} })
+    assert(state.providerFn() ~= before and #state.providerFn() == 0)
     state.nowMs = 60000
     state.handlers.onTick()
     assert(#state.sent == 2, "收到 zoneData 後不應再重送，得 " .. #state.sent)
@@ -2502,9 +2619,14 @@ check("client(fix5): server 無回應時送滿上限即放棄，不無限重送"
         if call[3] == "requestZones" then reqs = reqs + 1 end
     end
     assert(reqs == 12, "應恰送滿上限 12 次後放棄，得 " .. reqs)
+    -- 進場重試已結束，之後收到的新殘包須由 STALE 補要。
+    packet(state, 1, 2, 2, "tail")
+    state.nowMs = state.nowMs + 61000
+    state.handlers.everyMinute()
+    assert(#state.sent == 13 and state.sent[13][3] == "requestZones")
 end)
 
-check("client(fix5): 同 process 重登（OnGameStart 重入）重置 satisfied，重試迴圈重新啟動", function()
+check("client(fix5): 同 process 重登（OnGameStart 重入）重置批號，重試迴圈重新啟動", function()
     local state = newClientHarness()
     state.player.getOnlineID = function() return 7 end
     state.nowMs = 0
@@ -2513,8 +2635,7 @@ check("client(fix5): 同 process 重登（OnGameStart 重入）重置 satisfied�
     state.handlers.onTick()
     state.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
         { bid = 5, seq = 1, tot = 1, count = 0, zones = {} }) -- 前場套用 bid=5
-    -- 重登：Lua 不重載、module state 殘留——OnGameStart 必須歸零 mpReq*（review 抓出：
-    -- satisfied 殘留 true 會讓重試永不啟動＝重現「重登後整場空白」）
+    -- 重登：Lua 不重載，不能沿用前場的批號與重試狀態。
     state.sent = {}
     state.handlers.onGameStart()
     state.nowMs = 5000
@@ -2524,9 +2645,7 @@ check("client(fix5): 同 process 重登（OnGameStart 重入）重置 satisfied�
         if call[3] == "requestZones" then reqs = reqs + 1 end
     end
     assert(reqs == 1, "重登後重試迴圈應重新啟動並送出請求，得 " .. reqs)
-    -- server 重啟過（batchCounter 歸零）：新全量 bid 可 ≤ 前場已套用值——D3 歸零
-    -- lastAppliedBid 保證不被判 stale（拿掉歸零＝bid=1 被拒、satisfied 已設、重試
-    -- 停止＝原 bug 全綠復現；本斷言以 provider 參照變化證明全量真的套用）
+    -- server 重啟過：以 provider 參照變化證明重登後低 bid 仍可套用。
     local before = state.providerFn()
     state.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
         { bid = 1, seq = 1, tot = 1, count = 0, zones = {} })
@@ -2538,17 +2657,12 @@ check("client: 下一批的前幾包比這批最後一包先到 → 這批套用
     -- server 送完一批緊接著送下一批（在送的批次後面接新廣播）；ClientCommand 無序，下一批的包可能先到
     local state = newClientHarness()
     state.handlers.onGameStart()
-    local function pkt(bid, seq, tot, name)
-        local zone = MinidoracatZonesShared.validateZones({ { name = name, rects = { { 0, 0, 1, 1 } } } }).zones[1]
-        state.handlers.onServerCommand("MinidoracatMiniMapZones", "zoneData",
-            { bid = bid, seq = seq, tot = tot, count = 1, zones = { MinidoracatZonesShared.packZone(zone) } })
-    end
-    pkt(6, 1, 2, "older")  -- 較舊、沒送完的批次（之後被 bid 7 取代）
-    pkt(7, 1, 2, "old")
-    pkt(8, 1, 2, "new")  -- 下一批的第 1 包先到
-    pkt(7, 2, 2, "old")  -- 這批集滿套用
+    packet(state, 6, 1, 2, "older")  -- 較舊、沒送完的批次（之後被 bid 7 取代）
+    packet(state, 7, 1, 2, "old")
+    packet(state, 8, 1, 2, "new")  -- 下一批的第 1 包先到
+    packet(state, 7, 2, 2, "old")  -- 這批集滿套用
     assert(state.providerFn()[1].name == "old", "bid 7 應先套用")
-    pkt(8, 2, 2, "new")
+    packet(state, 8, 2, 2, "new")
     local zones = state.providerFn()
     assert(#zones == 2 and zones[1].name == "new", "bid 8 應集滿套用（先到的第 1 包不能被清掉）")
     -- 套用時要清掉 bid ≤ 本批的批次（bid 6 已被取代；bid 8 自己也要移出）；留著的話 STALE 逾時會補要一整批全量

@@ -185,8 +185,7 @@ local function pollNow(force)
             return { ok = false, count = zoneCacheCount, errors = { tostring(decoded) } }
         end
         local result = MinidoracatZonesShared.validateZones(decoded)
-        -- fatal（整檔壞：頂層非 table／zones 非陣列）→ 保留前一份快取，不清空不廣播。hash 已於上方
-        -- 記錄，同壞檔下輪不再重 log（force 重讀時仍會走此判斷、同樣保留快取）。
+        -- 找不到合法的區域陣列時保留快取、不廣播；已記錄 hash，同壞檔下輪不再重複記錄。
         if result.fatal then
             log("zones.json invalid (" .. tostring(result.errors[1]) .. "), keeping previous cache")
             return { ok = false, count = zoneCacheCount, errors = result.errors }

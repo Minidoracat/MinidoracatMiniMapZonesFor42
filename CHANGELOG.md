@@ -9,8 +9,11 @@
 ### 修正
 
 - **區域檔暫時打不開時，地圖不再突然清空**：會保留上次載入的區域。新位置的空白檔遮住舊檔時，會暫停生成範本，請先核對兩份資料。
+- **自訂區域清單格式寫錯時，地圖上的區域不再全部消失**：單機和伺服器都會提示錯誤，保留上一次成功載入的區域。原本格式正確的清單不用改。
+- **剛進伺服器時，地圖有時看不到自訂區域**：現在資料沒收齊會每 10 秒自動重試，最多請求 12 次，收齊就停止。更新後請重啟伺服器，玩家重新進入即可。
 
-> 技術要點：42.23 RC4 優先使用 `mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json`，缺檔時回讀 `Lua/MinidoracatMiniMapZones/zones.json`。清空請明確寫入 `{"zones":[]}`，別刪除新檔。
+> 技術要點：42.23 RC4 優先使用 `mod_storage/minidoracatminimapzonesfor42/MinidoracatMiniMapZones/zones.json`，缺檔時回讀 `Lua/MinidoracatMiniMapZones/zones.json`。別刪除新檔來清空區域。
+> `zones.json` 接受陣列或含 `zones` 陣列的物件。單一區域物件、`{}`、`{"zones":{}}`、`{"zones":null}` 都會報錯。要清空請填 `[]` 或 `{"zones":[]}`。
 
 ## [42.22.2-0.7.0] - 2026-11-11
 
